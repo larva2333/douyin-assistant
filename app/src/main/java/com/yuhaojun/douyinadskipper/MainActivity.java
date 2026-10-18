@@ -1,134 +1,887 @@
 package com.yuhaojun.douyinadskipper;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ComponentName;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.text.InputType;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+
 public class MainActivity extends Activity {
+    private static final String ACTION_ACCESSIBILITY_DETAILS_SETTINGS =
+            "android.settings.ACCESSIBILITY_DETAILS_SETTINGS";
+    private static final int TAB_HISTORY = 0;
+    private static final int TAB_RULES = 1;
+
+    private ScrollView scrollView;
+    private Button historyTabButton;
+    private Button rulesTabButton;
+    private FrameLayout tabBar;
+    private View tabIndicator;
+    private LinearLayout historyContent;
+    private LinearLayout rulesContent;
+    private LinearLayout historyContainer;
+    private LinearLayout rulesContainer;
+    private LinearLayout contentTypeContainer;
+    private TextView historySummaryView;
+    private TextView rulesSummaryView;
     private TextView statusView;
     private TextView diagnosticsView;
+    private Button clearHistoryButton;
+    private Button accessibilityButton;
+    private Switch autoSkipSwitch;
+    private int selectedTab = TAB_HISTORY;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        ScrollView scrollView = new ScrollView(this);
+        scrollView = new ScrollView(this);
+        scrollView.setFillViewport(true);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setGravity(Gravity.CENTER_HORIZONTAL);
-        root.setPadding(dp(24), dp(36), dp(24), dp(24));
-        root.setBackgroundColor(Color.rgb(250, 250, 250));
-        scrollView.setBackgroundColor(Color.rgb(250, 250, 250));
+        root.setPadding(dp(24), dp(38), dp(24), dp(32));
+        root.setBackgroundColor(UiKit.BACKGROUND);
         scrollView.addView(root, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
         ));
 
-        TextView title = new TextView(this);
-        title.setText(getString(R.string.app_name));
-        title.setTextColor(Color.rgb(24, 24, 27));
-        title.setTextSize(24);
-        title.setGravity(Gravity.CENTER);
-        title.setTypeface(title.getTypeface(), android.graphics.Typeface.BOLD);
-        root.addView(title, new LinearLayout.LayoutParams(
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView title = UiKit.text(this, 20, UiKit.TEXT, true);
+        title.setText(R.string.app_name);
+        titleRow.addView(title, wrapWrap());
+
+        TextView version = UiKit.text(this, 10, UiKit.ACCENT, true);
+        version.setText(installedVersionLabel());
+        version.setGravity(Gravity.CENTER);
+        version.setPadding(dp(8), dp(4), dp(8), dp(4));
+        version.setBackground(UiKit.rounded(UiKit.ACCENT_SOFT, dp(10)));
+        LinearLayout.LayoutParams versionParams = wrapWrap();
+        versionParams.setMargins(dp(8), dp(1), 0, 0);
+        titleRow.addView(version, versionParams);
+        root.addView(titleRow, matchWrap());
+
+        TextView subtitle = UiKit.text(this, 12, UiKit.MUTED, false);
+        subtitle.setText(R.string.home_subtitle);
+        LinearLayout.LayoutParams subtitleParams = matchWrap();
+        subtitleParams.setMargins(0, dp(5), 0, 0);
+        root.addView(subtitle, subtitleParams);
+
+        LinearLayout headerControls = createHeaderControls();
+        LinearLayout.LayoutParams headerControlsParams = matchWrap();
+        headerControlsParams.setMargins(0, dp(16), 0, 0);
+        root.addView(headerControls, headerControlsParams);
+
+        tabBar = new FrameLayout(this);
+        tabBar.setBackground(UiKit.rounded(UiKit.SURFACE, dp(16)));
+        LinearLayout.LayoutParams tabBarParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(46)
+        );
+        tabBarParams.setMargins(0, dp(14), 0, 0);
+
+        tabIndicator = new View(this);
+        tabIndicator.setBackground(UiKit.rounded(UiKit.ACCENT_SOFT, dp(12)));
+        FrameLayout.LayoutParams indicatorParams = new FrameLayout.LayoutParams(
+                0,
+                dp(38)
+        );
+        indicatorParams.setMargins(dp(4), dp(4), dp(4), dp(4));
+        indicatorParams.gravity = Gravity.TOP | Gravity.START;
+        tabBar.addView(tabIndicator, indicatorParams);
+
+        LinearLayout tabButtons = new LinearLayout(this);
+        tabButtons.setOrientation(LinearLayout.HORIZONTAL);
+        tabButtons.setPadding(dp(4), dp(4), dp(4), dp(4));
+
+        historyTabButton = createTabButton(getString(R.string.tab_history));
+        historyTabButton.setOnClickListener(view -> switchTab(TAB_HISTORY));
+        tabButtons.addView(historyTabButton, weightWrap(1));
+
+        rulesTabButton = createTabButton(getString(R.string.tab_rules));
+        rulesTabButton.setOnClickListener(view -> switchTab(TAB_RULES));
+        tabButtons.addView(rulesTabButton, weightWrap(1));
+        tabBar.addView(tabButtons, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
         ));
-
-        TextView body = new TextView(this);
-        body.setText(R.string.home_description);
-        body.setTextColor(Color.rgb(63, 63, 70));
-        body.setTextSize(16);
-        body.setLineSpacing(0, 1.25f);
-        LinearLayout.LayoutParams bodyParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
+        tabBar.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) ->
+                updateTabIndicator(false)
         );
-        bodyParams.setMargins(0, dp(18), 0, dp(18));
-        root.addView(body, bodyParams);
+        root.addView(tabBar, tabBarParams);
 
-        statusView = new TextView(this);
-        statusView.setTextSize(15);
-        statusView.setGravity(Gravity.CENTER);
-        statusView.setPadding(dp(12), dp(12), dp(12), dp(12));
-        root.addView(statusView, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        ));
+        LinearLayout tabContent = new LinearLayout(this);
+        tabContent.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams contentParams = matchWrap();
+        contentParams.setMargins(0, dp(18), 0, 0);
+        root.addView(tabContent, contentParams);
 
-        diagnosticsView = new TextView(this);
-        diagnosticsView.setTextColor(Color.rgb(63, 63, 70));
-        diagnosticsView.setTextSize(14);
-        diagnosticsView.setLineSpacing(0, 1.18f);
-        diagnosticsView.setPadding(dp(12), dp(12), dp(12), dp(12));
-        diagnosticsView.setBackgroundColor(Color.rgb(244, 244, 245));
-        LinearLayout.LayoutParams diagnosticsParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        diagnosticsParams.setMargins(0, dp(14), 0, 0);
-        root.addView(diagnosticsView, diagnosticsParams);
-
-        Button refreshButton = new Button(this);
-        refreshButton.setText(R.string.refresh_diagnostics);
-        refreshButton.setOnClickListener(v -> updateStatus());
-        LinearLayout.LayoutParams refreshParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        refreshParams.setMargins(0, dp(10), 0, 0);
-        root.addView(refreshButton, refreshParams);
-
-        Button settingsButton = new Button(this);
-        settingsButton.setText(R.string.open_accessibility_settings);
-        settingsButton.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
-        LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        buttonParams.setMargins(0, dp(22), 0, 0);
-        root.addView(settingsButton, buttonParams);
-
-        Button appSettingsButton = new Button(this);
-        appSettingsButton.setText(R.string.open_app_settings);
-        appSettingsButton.setOnClickListener(v -> {
-            Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
-            intent.setData(Uri.parse("package:" + getPackageName()));
-            startActivity(intent);
-        });
-        LinearLayout.LayoutParams appButtonParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        appButtonParams.setMargins(0, dp(10), 0, 0);
-        root.addView(appSettingsButton, appButtonParams);
+        historyContent = createHistoryContent();
+        rulesContent = createRulesContent();
+        tabContent.addView(historyContent, matchWrap());
+        tabContent.addView(rulesContent, matchWrap());
 
         setContentView(scrollView);
+        switchTab(TAB_HISTORY, false);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        renderAll();
+    }
+
+    private LinearLayout createHistoryContent() {
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.addView(UiKit.sectionTitle(this, R.string.history_title), weightWrap(1));
+
+        clearHistoryButton = UiKit.dangerButton(this, R.string.clear);
+        clearHistoryButton.setOnClickListener(view -> confirmClearHistory());
+        header.addView(clearHistoryButton, wrapWrap());
+        content.addView(header, matchWrap());
+
+        historySummaryView = UiKit.text(this, 12, UiKit.MUTED, false);
+        LinearLayout.LayoutParams summaryParams = matchWrap();
+        summaryParams.setMargins(0, dp(7), 0, dp(14));
+        content.addView(historySummaryView, summaryParams);
+
+        historyContainer = new LinearLayout(this);
+        historyContainer.setOrientation(LinearLayout.VERTICAL);
+        content.addView(historyContainer, matchWrap());
+        return content;
+    }
+
+    private LinearLayout createRulesContent() {
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout rulesHeader = new LinearLayout(this);
+        rulesHeader.setOrientation(LinearLayout.HORIZONTAL);
+        rulesHeader.setGravity(Gravity.CENTER_VERTICAL);
+        rulesHeader.addView(UiKit.sectionTitle(this, R.string.rules_title), weightWrap(1));
+
+        Button addRuleButton = UiKit.compactPrimaryButton(this, R.string.add_keyword);
+        addRuleButton.setOnClickListener(view -> showRuleDialog(null));
+        rulesHeader.addView(addRuleButton, wrapWrap());
+        content.addView(rulesHeader, sectionParams());
+
+        rulesSummaryView = UiKit.text(this, 12, UiKit.MUTED, false);
+        LinearLayout.LayoutParams summaryParams = matchWrap();
+        summaryParams.setMargins(0, dp(7), 0, dp(12));
+        content.addView(rulesSummaryView, summaryParams);
+
+        rulesContainer = new LinearLayout(this);
+        rulesContainer.setOrientation(LinearLayout.VERTICAL);
+        content.addView(rulesContainer, matchWrap());
+
+        content.addView(UiKit.sectionTitle(this, R.string.status_title), sectionParams());
+        diagnosticsView = UiKit.text(this, 12, Color.rgb(71, 85, 105), false);
+        diagnosticsView.setLineSpacing(0, 1.15f);
+        diagnosticsView.setPadding(dp(14), dp(12), dp(14), dp(12));
+        diagnosticsView.setBackground(UiKit.rounded(Color.rgb(249, 250, 251), dp(12)));
+        LinearLayout.LayoutParams diagnosticsParams = matchWrap();
+        diagnosticsParams.setMargins(0, dp(10), 0, 0);
+        content.addView(diagnosticsView, diagnosticsParams);
+
+        LinearLayout footerActions = new LinearLayout(this);
+        footerActions.setOrientation(LinearLayout.HORIZONTAL);
+        footerActions.setGravity(Gravity.CENTER_VERTICAL);
+
+        Button refreshButton = UiKit.compactSecondaryButton(this, R.string.refresh);
+        refreshButton.setOnClickListener(view -> renderAll());
+        LinearLayout.LayoutParams refreshParams = weightWrap(1);
+        refreshParams.setMargins(0, 0, dp(5), 0);
+        footerActions.addView(refreshButton, refreshParams);
+
+        Button appSettingsButton = UiKit.compactSecondaryButton(this, R.string.open_app_settings);
+        appSettingsButton.setOnClickListener(view -> openAppSettings());
+        LinearLayout.LayoutParams appSettingsParams = weightWrap(1);
+        appSettingsParams.setMargins(dp(5), 0, 0, 0);
+        footerActions.addView(appSettingsButton, appSettingsParams);
+
+        LinearLayout.LayoutParams footerParams = matchWrap();
+        footerParams.setMargins(0, dp(14), 0, 0);
+        content.addView(footerActions, footerParams);
+        return content;
+    }
+
+    private LinearLayout createHeaderControls() {
+        LinearLayout card = UiKit.card(this);
+
+        LinearLayout accessibilityRow = new LinearLayout(this);
+        accessibilityRow.setOrientation(LinearLayout.HORIZONTAL);
+        accessibilityRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout accessibilityText = new LinearLayout(this);
+        accessibilityText.setOrientation(LinearLayout.VERTICAL);
+
+        TextView accessibilityTitle = UiKit.text(this, 14, UiKit.TEXT, true);
+        accessibilityTitle.setText(R.string.accessibility_title);
+        accessibilityText.addView(accessibilityTitle, matchWrap());
+
+        statusView = UiKit.text(this, 12, UiKit.GREEN, true);
+        LinearLayout.LayoutParams statusParams = matchWrap();
+        statusParams.setMargins(0, dp(3), 0, 0);
+        accessibilityText.addView(statusView, statusParams);
+        accessibilityRow.addView(accessibilityText, weightWrap(1));
+
+        accessibilityButton = UiKit.compactSecondaryButton(this, R.string.view_service_settings);
+        accessibilityButton.setOnClickListener(view -> openAccessibilityServiceSettings());
+        LinearLayout.LayoutParams accessibilityButtonParams = wrapWrap();
+        accessibilityButtonParams.setMargins(dp(12), 0, 0, 0);
+        accessibilityRow.addView(accessibilityButton, accessibilityButtonParams);
+        card.addView(accessibilityRow, matchWrap());
+
+        View divider = new View(this);
+        divider.setBackgroundColor(UiKit.BORDER);
+        LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(1)
+        );
+        dividerParams.setMargins(0, dp(12), 0, dp(12));
+        card.addView(divider, dividerParams);
+
+        LinearLayout automationRow = new LinearLayout(this);
+        automationRow.setOrientation(LinearLayout.HORIZONTAL);
+        automationRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout textBlock = new LinearLayout(this);
+        textBlock.setOrientation(LinearLayout.VERTICAL);
+
+        TextView title = UiKit.text(this, 14, UiKit.TEXT, true);
+        title.setText(R.string.automation_title);
+        textBlock.addView(title, matchWrap());
+
+        TextView description = UiKit.text(this, 12, UiKit.MUTED, false);
+        description.setText(R.string.automation_description);
+        LinearLayout.LayoutParams descriptionParams = matchWrap();
+        descriptionParams.setMargins(0, dp(4), dp(12), 0);
+        textBlock.addView(description, descriptionParams);
+        automationRow.addView(textBlock, weightWrap(1));
+
+        autoSkipSwitch = new Switch(this);
+        autoSkipSwitch.setTextSize(12);
+        autoSkipSwitch.setThumbTintList(UiKit.switchThumbColors());
+        autoSkipSwitch.setTrackTintList(UiKit.switchTrackColors());
+        autoSkipSwitch.setChecked(RulesStore.isAutoSkipEnabled(this));
+        updateAutoSkipSwitchLabel(autoSkipSwitch.isChecked());
+        autoSkipSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            RulesStore.setAutoSkipEnabled(this, isChecked);
+            updateAutoSkipSwitchLabel(isChecked);
+        });
+        automationRow.addView(autoSkipSwitch, wrapWrap());
+
+        card.addView(automationRow, matchWrap());
+        addHeaderDivider(card);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView contentTypeTitle = UiKit.text(this, 14, UiKit.TEXT, true);
+        contentTypeTitle.setText(R.string.content_type_title);
+        header.addView(contentTypeTitle, weightWrap(1));
+
+        Button addTypeButton = UiKit.compactSecondaryButton(this, R.string.add_content_type);
+        addTypeButton.setOnClickListener(view -> showContentTypeDialog());
+        header.addView(addTypeButton, wrapWrap());
+        card.addView(header, matchWrap());
+
+        TextView contentTypeDescription = UiKit.text(this, 12, UiKit.MUTED, false);
+        contentTypeDescription.setText(R.string.content_type_description);
+        LinearLayout.LayoutParams contentTypeDescriptionParams = matchWrap();
+        contentTypeDescriptionParams.setMargins(0, dp(4), 0, dp(8));
+        card.addView(contentTypeDescription, contentTypeDescriptionParams);
+
+        contentTypeContainer = new LinearLayout(this);
+        contentTypeContainer.setOrientation(LinearLayout.VERTICAL);
+        contentTypeContainer.setGravity(Gravity.CENTER_VERTICAL);
+        card.addView(contentTypeContainer, matchWrap());
+        return card;
+    }
+
+    private void addHeaderDivider(LinearLayout card) {
+        View divider = new View(this);
+        divider.setBackgroundColor(UiKit.BORDER);
+        LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(1)
+        );
+        dividerParams.setMargins(0, dp(12), 0, dp(12));
+        card.addView(divider, dividerParams);
+    }
+
+    private Button createTabButton(String text) {
+        Button button = new Button(this);
+        button.setText(text);
+        button.setTextSize(13);
+        button.setAllCaps(false);
+        button.setGravity(Gravity.CENTER);
+        button.setMinHeight(dp(38));
+        button.setMinimumHeight(dp(38));
+        button.setPadding(dp(10), dp(6), dp(10), dp(6));
+        button.setStateListAnimator(null);
+        return button;
+    }
+
+    private void switchTab(int tab) {
+        switchTab(tab, true);
+    }
+
+    private void switchTab(int tab, boolean animate) {
+        boolean changed = selectedTab != tab;
+        selectedTab = tab;
+        historyContent.setVisibility(tab == TAB_HISTORY ? View.VISIBLE : View.GONE);
+        rulesContent.setVisibility(tab == TAB_RULES ? View.VISIBLE : View.GONE);
+        styleTab(historyTabButton, tab == TAB_HISTORY);
+        styleTab(rulesTabButton, tab == TAB_RULES);
+        updateTabIndicator(animate && changed);
+        renderAll();
+        scrollView.scrollTo(0, 0);
+    }
+
+    private void styleTab(Button button, boolean selected) {
+        button.setTextColor(selected ? UiKit.ACCENT : UiKit.MUTED);
+        button.setTypeface(Typeface.create(
+                "sans-serif",
+                selected ? Typeface.BOLD : Typeface.NORMAL
+        ));
+        button.setBackgroundColor(Color.TRANSPARENT);
+    }
+
+    private void updateTabIndicator(boolean animate) {
+        if (tabBar.getWidth() == 0) {
+            tabBar.post(() -> updateTabIndicator(animate));
+            return;
+        }
+        int availableWidth = tabBar.getWidth() - dp(8);
+        int itemWidth = availableWidth / 2;
+        float targetX = dp(4) + (selectedTab == TAB_HISTORY ? 0 : itemWidth);
+
+        ViewGroup.LayoutParams layoutParams = tabIndicator.getLayoutParams();
+        if (layoutParams.width != itemWidth) {
+            layoutParams.width = itemWidth;
+            tabIndicator.setLayoutParams(layoutParams);
+        }
+
+        tabIndicator.animate().cancel();
+        if (animate) {
+            tabIndicator.animate()
+                    .translationX(targetX)
+                    .setDuration(220L)
+                    .setInterpolator(new DecelerateInterpolator())
+                    .start();
+        } else {
+            tabIndicator.setTranslationX(targetX);
+        }
+    }
+
+    private void renderAll() {
         updateStatus();
+        renderHistory();
+        renderRules();
     }
 
     private void updateStatus() {
+        boolean autoSkipEnabled = RulesStore.isAutoSkipEnabled(this);
+        autoSkipSwitch.setChecked(autoSkipEnabled);
+        updateAutoSkipSwitchLabel(autoSkipEnabled);
         boolean enabled = isAccessibilityServiceEnabled();
-        statusView.setText(enabled ? R.string.service_enabled : R.string.service_disabled);
-        statusView.setTextColor(enabled ? Color.rgb(22, 101, 52) : Color.rgb(153, 27, 27));
-        statusView.setBackgroundColor(enabled ? Color.rgb(220, 252, 231) : Color.rgb(254, 226, 226));
-        diagnosticsView.setText(Diagnostics.readSummary(this));
+        statusView.setText(enabled ? R.string.service_on_short : R.string.service_off_short);
+        statusView.setTextColor(enabled ? UiKit.GREEN : UiKit.ACCENT);
+        accessibilityButton.setText(
+                enabled ? R.string.view_service_settings : R.string.enable_service_settings
+        );
+        diagnosticsView.setText(Diagnostics.readUserSummary(this));
+    }
+
+    private void updateAutoSkipSwitchLabel(boolean enabled) {
+        autoSkipSwitch.setText(
+                enabled ? R.string.abbreviated_enabled : R.string.abbreviated_disabled
+        );
+        autoSkipSwitch.setTextColor(enabled ? UiKit.ACCENT : UiKit.MUTED);
+    }
+
+    private void renderHistory() {
+        historyContainer.removeAllViews();
+        List<RulesStore.SkipRecord> history = RulesStore.getHistory(this);
+        historySummaryView.setText(getString(R.string.history_summary, history.size()));
+        clearHistoryButton.setEnabled(!history.isEmpty());
+        clearHistoryButton.setAlpha(history.isEmpty() ? 0.45f : 1f);
+
+        if (history.isEmpty()) {
+            historyContainer.addView(createEmptyState(), cardParams());
+            return;
+        }
+
+        int count = Math.min(history.size(), 50);
+        for (int i = 0; i < count; i++) {
+            historyContainer.addView(createHistoryCard(history.get(i)), cardParams());
+        }
+    }
+
+    private void renderRules() {
+        renderContentTypes();
+        rulesContainer.removeAllViews();
+        List<RulesStore.KeywordRule> rules = getKeywordRules();
+        int enabledCount = 0;
+        for (RulesStore.KeywordRule rule : rules) {
+            if (rule.enabled) {
+                enabledCount++;
+            }
+        }
+        rulesSummaryView.setText(getString(
+                R.string.rules_summary,
+                rules.size(),
+                enabledCount
+        ));
+
+        if (rules.isEmpty()) {
+            LinearLayout empty = UiKit.card(this);
+            TextView emptyText = UiKit.text(this, 13, UiKit.MUTED, false);
+            emptyText.setText(R.string.no_rules);
+            emptyText.setGravity(Gravity.CENTER);
+            empty.addView(emptyText, matchWrap());
+            rulesContainer.addView(empty, cardParams());
+            return;
+        }
+
+        for (RulesStore.KeywordRule rule : rules) {
+            rulesContainer.addView(createRuleView(rule), cardParams());
+        }
+    }
+
+    private List<RulesStore.KeywordRule> getKeywordRules() {
+        ArrayList<RulesStore.KeywordRule> rules = new ArrayList<>();
+        for (RulesStore.KeywordRule rule : RulesStore.getRules(this)) {
+            if (!RulesStore.SOURCE_CONTENT_TYPE.equals(rule.source)) {
+                rules.add(rule);
+            }
+        }
+        return rules;
+    }
+
+    private void renderContentTypes() {
+        if (contentTypeContainer == null) {
+            return;
+        }
+        contentTypeContainer.removeAllViews();
+
+        String[] presets = {"直播", "图文", "文章"};
+        LinearLayout presetRow = new LinearLayout(this);
+        presetRow.setOrientation(LinearLayout.HORIZONTAL);
+        presetRow.setGravity(Gravity.CENTER_VERTICAL);
+        for (String type : presets) {
+            CheckBox checkBox = createContentTypeCheckBox(type);
+            checkBox.setChecked(isContentTypeEnabled(type));
+            checkBox.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                setContentTypeEnabled(type, isChecked);
+                renderRules();
+            });
+            presetRow.addView(checkBox, weightWrap(1));
+        }
+        contentTypeContainer.addView(presetRow, matchWrap());
+
+        List<RulesStore.KeywordRule> customTypes = getCustomContentTypes();
+        if (customTypes.isEmpty()) {
+            return;
+        }
+
+        View divider = new View(this);
+        divider.setBackgroundColor(UiKit.BORDER);
+        LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(1)
+        );
+        dividerParams.setMargins(0, dp(10), 0, dp(8));
+        contentTypeContainer.addView(divider, dividerParams);
+
+        TextView customTitle = UiKit.text(this, 11, UiKit.MUTED, true);
+        customTitle.setText(R.string.custom_content_types_title);
+        contentTypeContainer.addView(customTitle, matchWrap());
+
+        for (RulesStore.KeywordRule rule : customTypes) {
+            contentTypeContainer.addView(
+                    createCustomContentTypeRow(rule),
+                    contentTypeRowParams()
+            );
+        }
+    }
+
+    private CheckBox createContentTypeCheckBox(String type) {
+        CheckBox checkBox = new CheckBox(this);
+        checkBox.setText(type);
+        checkBox.setTextSize(13);
+        checkBox.setTextColor(UiKit.TEXT);
+        checkBox.setButtonTintList(ColorStateList.valueOf(UiKit.ACCENT));
+        checkBox.setGravity(Gravity.CENTER_VERTICAL);
+        return checkBox;
+    }
+
+    private LinearLayout createCustomContentTypeRow(RulesStore.KeywordRule rule) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        CheckBox checkBox = createContentTypeCheckBox(rule.keyword);
+        checkBox.setChecked(rule.enabled);
+        checkBox.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            RulesStore.setRuleEnabled(this, rule.id, isChecked);
+            renderRules();
+        });
+        row.addView(checkBox, weightWrap(1));
+
+        TextView remove = UiKit.text(this, 12, UiKit.ACCENT, true);
+        remove.setText(R.string.remove_content_type);
+        remove.setGravity(Gravity.CENTER);
+        remove.setPadding(dp(10), dp(6), 0, dp(6));
+        remove.setOnClickListener(view -> confirmDeleteContentType(rule));
+        row.addView(remove, wrapWrap());
+        return row;
+    }
+
+    private List<RulesStore.KeywordRule> getCustomContentTypes() {
+        ArrayList<RulesStore.KeywordRule> customTypes = new ArrayList<>();
+        for (RulesStore.KeywordRule rule : RulesStore.getRules(this)) {
+            if (!RulesStore.SOURCE_CONTENT_TYPE.equals(rule.source)
+                    || isPresetContentType(rule.keyword)) {
+                continue;
+            }
+            customTypes.add(rule);
+        }
+        return customTypes;
+    }
+
+    private boolean isPresetContentType(String type) {
+        String normalized = normalizeRuleText(type);
+        return normalized.equals(normalizeRuleText("直播"))
+                || normalized.equals(normalizeRuleText("图文"))
+                || normalized.equals(normalizeRuleText("文章"));
+    }
+
+    private boolean isContentTypeEnabled(String type) {
+        String expected = normalizeRuleText(type);
+        for (RulesStore.KeywordRule rule : RulesStore.getRules(this)) {
+            if (RulesStore.SOURCE_CONTENT_TYPE.equals(rule.source)
+                    && normalizeRuleText(rule.keyword).equals(expected)) {
+                return rule.enabled;
+            }
+        }
+        return false;
+    }
+
+    private void setContentTypeEnabled(String type, boolean enabled) {
+        String expected = normalizeRuleText(type);
+        for (RulesStore.KeywordRule rule : RulesStore.getRules(this)) {
+            if (RulesStore.SOURCE_CONTENT_TYPE.equals(rule.source)
+                    && normalizeRuleText(rule.keyword).equals(expected)) {
+                RulesStore.setRuleEnabled(this, rule.id, enabled);
+                return;
+            }
+        }
+        if (enabled) {
+            RulesStore.addOrUpdateRule(
+                    this,
+                    type,
+                    getString(R.string.content_type_manual_reason),
+                    RulesStore.SOURCE_CONTENT_TYPE
+            );
+        }
+    }
+
+    private void showContentTypeDialog() {
+        EditText input = new EditText(this);
+        input.setHint(R.string.content_type_hint);
+        input.setSingleLine(true);
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(20), dp(8), dp(20), 0);
+        content.addView(input, matchWrap());
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.content_type_title)
+                .setView(content)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok, null)
+                .create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(view -> {
+                    String type = input.getText().toString().trim();
+                    if (type.isEmpty()) {
+                        input.setError(getString(R.string.keyword_required));
+                        return;
+                    }
+                    RulesStore.addOrUpdateRule(
+                            this,
+                            type,
+                            getString(R.string.content_type_manual_reason),
+                            RulesStore.SOURCE_CONTENT_TYPE
+                    );
+                    dialog.dismiss();
+                    renderRules();
+                }));
+        dialog.show();
+    }
+
+    private void confirmDeleteContentType(RulesStore.KeywordRule rule) {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.remove_content_type)
+                .setMessage(getString(R.string.remove_content_type_message, rule.keyword))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.delete, (dialog, which) -> {
+                    RulesStore.deleteRule(this, rule.id);
+                    renderRules();
+                })
+                .show();
+    }
+
+    private LinearLayout createRuleView(RulesStore.KeywordRule rule) {
+        LinearLayout card = UiKit.card(this);
+
+        TextView keywordView = UiKit.text(this, 16, UiKit.TEXT, true);
+        keywordView.setText(rule.keyword);
+        card.addView(keywordView, matchWrap());
+
+        TextView detailView = UiKit.text(this, 12, UiKit.MUTED, false);
+        detailView.setText(getString(
+                R.string.rule_detail,
+                sourceLabel(rule.source),
+                buildReasonText(rule.reason)
+        ));
+        LinearLayout.LayoutParams detailParams = matchWrap();
+        detailParams.setMargins(0, dp(5), 0, dp(10));
+        card.addView(detailView, detailParams);
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+
+        CheckBox enabled = new CheckBox(this);
+        enabled.setText(R.string.enabled);
+        enabled.setTextColor(UiKit.MUTED);
+        enabled.setTextSize(13);
+        enabled.setButtonTintList(ColorStateList.valueOf(UiKit.ACCENT));
+        enabled.setChecked(rule.enabled);
+        enabled.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            RulesStore.setRuleEnabled(this, rule.id, isChecked);
+            renderRules();
+        });
+        actions.addView(enabled, weightWrap(1));
+
+        Button edit = UiKit.secondaryButton(this, R.string.edit);
+        edit.setOnClickListener(view -> showRuleDialog(rule));
+        LinearLayout.LayoutParams editParams = weightWrap(1);
+        editParams.setMargins(dp(4), 0, dp(4), 0);
+        actions.addView(edit, editParams);
+
+        Button delete = UiKit.dangerButton(this, R.string.delete);
+        delete.setOnClickListener(view -> confirmDeleteRule(rule));
+        actions.addView(delete, weightWrap(1));
+
+        card.addView(actions, matchWrap());
+        return card;
+    }
+
+    private void showRuleDialog(RulesStore.KeywordRule existing) {
+        boolean editing = existing != null;
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(20), dp(8), dp(20), 0);
+
+        EditText keywordInput = new EditText(this);
+        keywordInput.setHint(R.string.keyword_hint);
+        keywordInput.setSingleLine(false);
+        if (editing) {
+            keywordInput.setText(existing.keyword);
+            keywordInput.setSelection(keywordInput.length());
+        }
+        content.addView(keywordInput, matchWrap());
+
+        EditText reasonInput = new EditText(this);
+        reasonInput.setHint(R.string.reason_hint);
+        reasonInput.setSingleLine(false);
+        reasonInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        if (editing) {
+            reasonInput.setText(existing.reason);
+        }
+        LinearLayout.LayoutParams reasonParams = matchWrap();
+        reasonParams.setMargins(0, dp(12), 0, 0);
+        content.addView(reasonInput, reasonParams);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(editing ? R.string.edit_keyword : R.string.add_keyword)
+                .setView(content)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok, null)
+                .create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(view -> {
+                    String keyword = keywordInput.getText().toString().trim();
+                    String reason = reasonInput.getText().toString().trim();
+                    if (keyword.isEmpty()) {
+                        keywordInput.setError(getString(R.string.keyword_required));
+                        return;
+                    }
+                    if (reason.isEmpty()) {
+                        reason = getString(R.string.manual_add_reason);
+                    }
+                    if (editing) {
+                        RulesStore.updateRule(this, existing.id, keyword, reason, existing.enabled);
+                    } else {
+                        RulesStore.addOrUpdateRule(
+                                this,
+                                keyword,
+                                reason,
+                                RulesStore.SOURCE_TEXT
+                        );
+                    }
+                    dialog.dismiss();
+                    renderRules();
+                }));
+        dialog.show();
+        dialog.getWindow().setSoftInputMode(
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        );
+    }
+
+    private void confirmDeleteRule(RulesStore.KeywordRule rule) {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.delete_keyword)
+                .setMessage(getString(R.string.delete_keyword_message, rule.keyword))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.delete, (dialog, which) -> {
+                    RulesStore.deleteRule(this, rule.id);
+                    renderRules();
+                })
+                .show();
+    }
+
+    private LinearLayout createEmptyState() {
+        LinearLayout card = UiKit.card(this);
+        card.setGravity(Gravity.CENTER);
+        card.setPadding(dp(20), dp(34), dp(20), dp(34));
+
+        TextView icon = UiKit.text(this, 22, UiKit.ACCENT, true);
+        icon.setText("⌁");
+        icon.setGravity(Gravity.CENTER);
+        card.addView(icon, matchWrap());
+
+        TextView title = UiKit.text(this, 16, UiKit.TEXT, true);
+        title.setText(R.string.history_empty_title);
+        title.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams titleParams = matchWrap();
+        titleParams.setMargins(0, dp(8), 0, 0);
+        card.addView(title, titleParams);
+
+        TextView description = UiKit.text(this, 13, UiKit.MUTED, false);
+        description.setText(R.string.history_empty_description);
+        description.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams descriptionParams = matchWrap();
+        descriptionParams.setMargins(0, dp(6), 0, 0);
+        card.addView(description, descriptionParams);
+        return card;
+    }
+
+    private LinearLayout createHistoryCard(RulesStore.SkipRecord record) {
+        LinearLayout card = UiKit.card(this);
+
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView headline = UiKit.text(this, 16, UiKit.TEXT, true);
+        headline.setText(getString(
+                R.string.history_hit_keyword,
+                safeDisplay(record.keyword)
+        ));
+        titleRow.addView(headline, weightWrap(1));
+
+        TextView time = UiKit.text(this, 12, UiKit.MUTED, false);
+        time.setText(formatTime(record.time));
+        titleRow.addView(time, wrapWrap());
+        card.addView(titleRow, matchWrap());
+
+        TextView author = UiKit.text(this, 13, UiKit.TEXT, true);
+        author.setText(safeDisplay(record.author));
+        LinearLayout.LayoutParams authorParams = matchWrap();
+        authorParams.setMargins(0, dp(10), 0, 0);
+        card.addView(author, authorParams);
+
+        TextView caption = UiKit.text(this, 13, UiKit.MUTED, false);
+        caption.setText(safeDisplay(record.title));
+        caption.setLineSpacing(0, 1.18f);
+        LinearLayout.LayoutParams captionParams = matchWrap();
+        captionParams.setMargins(0, dp(5), 0, 0);
+        card.addView(caption, captionParams);
+        return card;
+    }
+
+    private void confirmClearHistory() {
+        if (RulesStore.getHistory(this).isEmpty()) {
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.clear_history)
+                .setMessage(R.string.clear_history_message)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.clear, (dialog, which) -> {
+                    RulesStore.clearHistory(this);
+                    renderHistory();
+                })
+                .show();
+    }
+
+    private void openAccessibilityServiceSettings() {
+        try {
+            Intent intent = new Intent(ACTION_ACCESSIBILITY_DETAILS_SETTINGS);
+            intent.putExtra(
+                    Intent.EXTRA_COMPONENT_NAME,
+                    new ComponentName(this, DouyinAdSkipAccessibilityService.class)
+            );
+            startActivity(intent);
+        } catch (RuntimeException exception) {
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        }
+    }
+
+    private void openAppSettings() {
+        Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+        intent.setData(Uri.parse("package:" + getPackageName()));
+        startActivity(intent);
     }
 
     private boolean isAccessibilityServiceEnabled() {
@@ -140,7 +893,10 @@ public class MainActivity extends Activity {
             return false;
         }
 
-        ComponentName serviceName = new ComponentName(this, DouyinAdSkipAccessibilityService.class);
+        ComponentName serviceName = new ComponentName(
+                this,
+                DouyinAdSkipAccessibilityService.class
+        );
         TextUtils.SimpleStringSplitter splitter = new TextUtils.SimpleStringSplitter(':');
         splitter.setString(enabledServices);
         while (splitter.hasNext()) {
@@ -152,7 +908,83 @@ public class MainActivity extends Activity {
         return false;
     }
 
+    private String sourceLabel(String source) {
+        if (RulesStore.SOURCE_AUTHOR.equals(source)) {
+            return getString(R.string.source_author);
+        }
+        if (RulesStore.SOURCE_MUSIC.equals(source)) {
+            return getString(R.string.source_music);
+        }
+        if (RulesStore.SOURCE_CONTENT_TYPE.equals(source)) {
+            return getString(R.string.source_content_type);
+        }
+        return getString(R.string.source_text);
+    }
+
+    private String normalizeRuleText(String value) {
+        return value == null
+                ? ""
+                : value.replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
+    }
+
+    private String buildReasonText(String reason) {
+        return TextUtils.isEmpty(reason) ? getString(R.string.reason_unknown) : reason;
+    }
+
+    private String installedVersionLabel() {
+        try {
+            String versionName = getPackageManager()
+                    .getPackageInfo(getPackageName(), 0)
+                    .versionName;
+            return TextUtils.isEmpty(versionName) ? "v" : "v" + versionName;
+        } catch (Exception ignored) {
+            return "v";
+        }
+    }
+
+    private String safeDisplay(String value) {
+        return TextUtils.isEmpty(value) ? getString(R.string.value_unknown) : value;
+    }
+
+    private String formatTime(long time) {
+        if (time <= 0) {
+            return getString(R.string.value_unknown);
+        }
+        return new SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
+                .format(new Date(time));
+    }
+
+    private LinearLayout.LayoutParams matchWrap() {
+        return UiKit.matchWrap(this);
+    }
+
+    private LinearLayout.LayoutParams wrapWrap() {
+        return UiKit.wrapWrap(this);
+    }
+
+    private LinearLayout.LayoutParams weightWrap(int weight) {
+        return UiKit.weightWrap(this, weight);
+    }
+
+    private LinearLayout.LayoutParams sectionParams() {
+        LinearLayout.LayoutParams params = matchWrap();
+        params.setMargins(0, dp(22), 0, 0);
+        return params;
+    }
+
+    private LinearLayout.LayoutParams cardParams() {
+        LinearLayout.LayoutParams params = matchWrap();
+        params.setMargins(0, 0, 0, dp(10));
+        return params;
+    }
+
+    private LinearLayout.LayoutParams contentTypeRowParams() {
+        LinearLayout.LayoutParams params = matchWrap();
+        params.setMargins(0, dp(2), 0, 0);
+        return params;
+    }
+
     private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
+        return UiKit.dp(this, value);
     }
 }

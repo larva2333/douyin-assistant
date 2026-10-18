@@ -1,55 +1,168 @@
-# 抖音植入广告跳段辅助插件
+# 抖音助手
 
-这是一个 Android 无障碍辅助 APK。开启服务后，它只在抖音相关包名内扫描当前屏幕的可访问性文本；当检测到视频进度条或章节里的“推广内容”“广告片段”“营销片段”等标记时，会尝试拖动进度条跳到该标记之后，从而跳过视频中的广告植入部分。
+一个通过 Android 无障碍服务运行的抖音内容过滤原型。应用不会修改抖音安装包，也不会读取账号密码或调用抖音网络接口。
 
-## 重要说明
+当前版本：`v0.14.0`
 
-- 本项目不修改抖音 APK，不 hook 进程，不破解接口，也不读取账号数据。
-- 功能依赖 Android 无障碍服务，需要用户手动授权。
-- 当前版本依赖抖音是否把进度条章节标记暴露给无障碍服务；如果安卓端没有暴露这些节点，系统可能无法识别。
-- 跳段通过模拟拖动进度条实现。不同抖音版本、不同视频长度和不同设备比例下，快进幅度可能需要调整。
-- 如果误跳或漏跳，可以调整 `DouyinAdSkipAccessibilityService.java` 里的章节关键词、冷却时间和拖动坐标。
-- 如果无障碍主开关自己关闭，请先在系统应用设置里把本应用的电池策略改成“不限制/允许后台”，并确认无障碍页顶部“使用服务”主开关处于开启状态；蓝色快捷方式开关不代表服务正在运行。
-- 应用首页会显示最近一次事件包名、最近一次抖音包名、扫描结果、动作和错误信息，用来判断服务是否真的读到了抖音里的章节标记。
-- 开启无障碍快捷方式后，点击右侧无障碍快捷按钮会在当前画面底部显示最近一次诊断浮层，方便在抖音播放页直接查看完整状态，不再用系统 Toast 截断显示。
-- 如果只读到“章节要点/分段”但没有读到“推广/广告”标签，当前版本会先尝试跳到下一分段，用来验证安卓端的分段跳转手势是否有效。
-- 服务只会在当前活动窗口本身也是抖音包名时扫描和拖动，避免误扫插件自己的说明页面或系统设置页。
-- 诊断浮层内有“测试跳段”按钮，会直接在当前抖音视频页执行多策略进度条拖动，用于验证手势是否能控制抖音进度条。
-- 为避免 MIUI 系统无障碍快捷按钮不触发回调，服务会显示一个右侧“诊”按钮；点击它可打开诊断浮层。
-- 请仅用于个人辅助场景，并遵守相关应用服务条款和当地法律法规。
+## 功能
 
-## 构建
+- 在抖音“不感兴趣”原因页中学习作者、音乐、话题、具体原因和题材。
+- 按作者、音乐、文案或内容类型自动识别并跳过下一条内容。
+- 快捷屏蔽直播、图文和文章，也可以添加自定义题材。
+- 提供“跳过记录”和“关键词规则”两个标签页，用来查看命中记录、编辑规则、启停规则和清空历史。
+- 所有规则、历史和开关状态只保存在本机。
 
-需要 JDK 17 和 Android SDK 36。
+## 系统要求
 
-```bash
-./gradlew assembleDebug
-```
+- Android 7.0（API 24）或更高版本。
+- 官方抖音或抖音极简版。
+- 首次使用时需要手动开启无障碍服务。
 
-Windows PowerShell:
+不同抖音版本和手机系统的界面可能不同。如果原因页没有向无障碍服务暴露可读取的选项文本，应用将无法学习对应关键词。
+
+## 安装
+
+### 方式一：直接安装 APK
+
+1. 打开 [Releases](https://github.com/larva2333/douyin-assistant/releases/latest)，下载最新的 `DouyinAssistant-v0.14.0-debug.apk`。
+2. 在手机上允许浏览器或文件管理器安装未知来源应用。
+3. 安装并打开“抖音助手”。
+4. 点击“辅助功能”右侧的“去开启”，进入系统无障碍设置。
+5. 找到“抖音助手”，开启无障碍服务。
+6. 返回应用，确认首页显示“辅助功能 · 已开启”。
+
+### 方式二：使用 ADB
 
 ```powershell
+adb install -r .\DouyinAssistant-v0.14.0-debug.apk
+```
+
+安装后仍需按照上一步手动开启无障碍服务。
+
+## 使用说明
+
+### 开启自动跳过
+
+在首页标签栏上方的控制卡中，将“关键词自动跳过”切换为“已启用”。关闭后应用仍会记录规则，但不会自动滑动视频。
+
+### 屏蔽内容类型
+
+同一张控制卡中的“不想看的题材”可以快捷选择：
+
+- 直播
+- 图文
+- 文章
+
+点击“自定义”可以添加其他题材。添加后的题材会显示在快捷选项下方，可单独启用或移除。题材规则始终留在该区域，不会混入普通关键词列表。
+
+### 学习“不感兴趣”原因
+
+1. 在抖音中长按当前视频。
+2. 选择“不感兴趣”。
+3. 进入原因页后勾选作者、音乐、话题、具体原因或题材。
+4. 提交选择。
+5. 打开“抖音助手”的“关键词规则”标签页，确认规则已保存。
+
+应用会把从原因页学到的内容整理成本地规则。后续视频再次命中时，应用快速上滑到下一条内容，并在“跳过记录”标签页中写入命中关键词、作者和文案。
+
+### 管理规则
+
+在“关键词规则”标签页可以：
+
+- 添加普通文本关键词。
+- 启用或停用作者、音乐和文本规则。
+- 编辑或删除普通关键词。
+- 查看最近的学习来源。
+
+“跳过记录”标签页最多显示最近 50 条记录，并支持清空全部历史。
+
+## 从源码构建
+
+### 环境
+
+- JDK 17
+- Android SDK Platform 36
+- Android SDK Build Tools 36
+
+请先在 `local.properties` 中配置 Android SDK，或设置 `ANDROID_HOME`：
+
+```properties
+sdk.dir=C\:\\path\\to\\android-sdk
+```
+
+### Windows
+
+```powershell
+$env:JAVA_HOME = "C:\path\to\jdk-17"
+$env:ANDROID_HOME = "C:\path\to\android-sdk"
+$env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
 .\gradlew.bat assembleDebug
 ```
 
-生成的调试包位于：
+### macOS / Linux
+
+```bash
+export JAVA_HOME=/path/to/jdk-17
+export ANDROID_HOME=/path/to/android-sdk
+export ANDROID_SDK_ROOT="$ANDROID_HOME"
+./gradlew assembleDebug
+```
+
+构建产物位于：
 
 ```text
 app/build/outputs/apk/debug/app-debug.apk
 ```
 
-## 使用
+运行 Lint：
 
-1. 安装 APK。
-2. 打开应用，点击“打开无障碍设置”。
-3. 找到“抖音植入广告跳段辅助”，开启服务。
-4. 返回抖音刷视频；当进度条或章节出现推广内容、广告片段、营销片段等标记时，服务会尝试跳到该段之后。
+```powershell
+.\gradlew.bat lintDebug
+```
 
-## 支持的抖音包名
+可以覆盖构建版本号：
 
-默认监听：
+```powershell
+.\gradlew.bat assembleDebug -PappVersionName=v0.14.1 -PappVersionCode=20261018
+```
 
-- `com.ss.android.ugc.aweme`
-- `com.ss.android.ugc.aweme.lite`
+## GitHub Actions 自动发布
 
-如果你的客户端包名不同，可在 `app/src/main/res/xml/accessibility_service_config.xml` 和 `DouyinAdSkipAccessibilityService.java` 中补充。
+仓库包含 `.github/workflows/release.yml`。推送以 `v` 开头的 tag 会触发自动构建：
+
+```powershell
+git tag v0.14.1
+git push origin v0.14.1
+```
+
+Workflow 会：
+
+1. 使用 JDK 17 和 Android SDK 36 构建 Debug APK。
+2. 运行 Android Lint 并校验 APK 签名。
+3. 生成 SHA-256 校验文件。
+4. 创建或更新同名 GitHub Release，并上传 APK 与校验文件。
+
+## 权限与隐私
+
+- 应用仅申请无障碍、前台服务和通知相关权限。
+- 应用没有 `INTERNET` 权限，不会上传规则、观看记录或任何账号数据。
+- 规则、跳过历史和设置保存在应用私有的 `SharedPreferences` 中。
+- 卸载应用会同时清除本地规则和记录。
+
+## 已知限制
+
+- 抖音更新界面后，无障碍节点或原因页文本可能变化，需要同步适配。
+- 自动跳过依赖无障碍手势；部分定制系统、折叠屏、横屏或平板布局可能需要额外调整。
+- 抖音的提交按钮不总会产生点击事件，因此应用也会在原因页关闭时提交已经截获的选择。
+- 该实现只处理官方抖音与抖音极简版包名：`com.ss.android.ugc.aweme` 和 `com.ss.android.ugc.aweme.lite`。
+
+## 项目结构
+
+```text
+app/src/main/java/com/yuhaojun/douyinadskipper/
+├── MainActivity.java                     # 首页、记录和规则管理
+├── DouyinAdSkipAccessibilityService.java # 抖音节点识别与自动跳过
+├── RulesStore.java                       # 本地规则和历史存储
+├── Diagnostics.java                      # 运行状态和诊断
+└── UiKit.java                            # 基础界面组件
+```

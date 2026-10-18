@@ -1,0 +1,71 @@
+name: Build and publish APK
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build APK and publish release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Build and lint
+        env:
+          APP_VERSION_NAME: ${{ github.ref_name }}
+        run: |
+          chmod +x gradlew
+          version_code="$(date -u +%Y%m%d)"
+          ./gradlew :app:assembleDebug :app:lintDebug --no-daemon \
+            -PappVersionName="${APP_VERSION_NAME}" \
+            -PappVersionCode="${version_code}"
+
+      - name: Verify and prepare release files
+        run: |
+          apk_path="app/build/outputs/apk/debug/app-debug.apk"
+          version="${GITHUB_REF_NAME#v}"
+          artifact="DouyinAssistant-v${version}-debug.apk"
+
+          apksigner verify --verbose "${apk_path}"
+          cp "${apk_path}" "${artifact}"
+          sha256sum "${artifact}" > "${artifact}.sha256"
+
+          echo "RELEASE_ARTIFACT=${artifact}" >> "${GITHUB_ENV}"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ARTIFACT: ${{ env.RELEASE_ARTIFACT }}
+        run: |
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" \
+              "${RELEASE_ARTIFACT}" \
+              "${RELEASE_ARTIFACT}.sha256" \
+              --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" \
+              "${RELEASE_ARTIFACT}" \
+              "${RELEASE_ARTIFACT}.sha256" \
+              --title "抖音助手 ${GITHUB_REF_NAME}" \
+              --generate-notes \
+              --verify-tag
+          fi

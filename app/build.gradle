@@ -2,6 +2,11 @@ plugins {
     id 'com.android.application'
 }
 
+def appVersionCode = (findProperty('appVersionCode') ?: '34').toString().toInteger()
+def appVersionName = (findProperty('appVersionName') ?: '0.14.0')
+        .toString()
+        .replaceFirst(/^v/, '')
+
 android {
     namespace 'com.yuhaojun.douyinadskipper'
     compileSdkVersion 36
@@ -10,7 +15,7 @@ android {
         applicationId "com.yuhaojun.douyinadskipper"
         minSdkVersion 24
         targetSdkVersion 36
-        versionCode 9
-        versionName "0.9.0"
+        versionCode appVersionCode
+        versionName appVersionName
     }
 }

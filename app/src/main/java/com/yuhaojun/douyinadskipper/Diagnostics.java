@@ -16,6 +16,7 @@ final class Diagnostics {
     private static final String KEY_LAST_ROOT_PACKAGE = "last_root_package";
     private static final String KEY_LAST_SCAN = "last_scan";
     private static final String KEY_LAST_ACTION = "last_action";
+    private static final String KEY_LAST_CLICK = "last_click";
     private static final String KEY_LAST_ERROR = "last_error";
 
     private Diagnostics() {
@@ -52,7 +53,6 @@ final class Diagnostics {
     static void scan(Context context, String summary) {
         prefs(context).edit()
                 .putString(KEY_LAST_SCAN, summary)
-                .putString(KEY_LAST_ACTION, "未命中章节推广标记")
                 .putString(KEY_LAST_TIME, now())
                 .apply();
     }
@@ -60,6 +60,13 @@ final class Diagnostics {
     static void action(Context context, String action) {
         prefs(context).edit()
                 .putString(KEY_LAST_ACTION, action)
+                .putString(KEY_LAST_TIME, now())
+                .apply();
+    }
+
+    static void click(Context context, String labels) {
+        prefs(context).edit()
+                .putString(KEY_LAST_CLICK, labels)
                 .putString(KEY_LAST_TIME, now())
                 .apply();
     }
@@ -84,7 +91,20 @@ final class Diagnostics {
                 + "最近窗口包名: " + prefs.getString(KEY_LAST_ROOT_PACKAGE, "暂无") + "\n"
                 + "扫描: " + prefs.getString(KEY_LAST_SCAN, "暂无") + "\n"
                 + "动作: " + prefs.getString(KEY_LAST_ACTION, "暂无") + "\n"
+                + "最近点击: " + prefs.getString(KEY_LAST_CLICK, "暂无") + "\n"
                 + "错误: " + prefs.getString(KEY_LAST_ERROR, "暂无");
+    }
+
+    static String readUserSummary(Context context) {
+        SharedPreferences prefs = prefs(context);
+        String error = prefs.getString(KEY_LAST_ERROR, "暂无");
+        String summary = "服务：" + prefs.getString(KEY_SERVICE_STATE, "未连接") + "\n"
+                + "最近检查：" + prefs.getString(KEY_LAST_SCAN, "暂无") + "\n"
+                + "最近动作：" + prefs.getString(KEY_LAST_ACTION, "暂无");
+        if (error != null && !"暂无".equals(error) && !error.trim().isEmpty()) {
+            summary += "\n异常：" + error;
+        }
+        return summary;
     }
 
     private static SharedPreferences prefs(Context context) {
