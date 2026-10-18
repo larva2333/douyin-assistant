@@ -44,10 +44,11 @@ jobs:
       - name: Verify and prepare release files
         run: |
           apk_path="app/build/outputs/apk/debug/app-debug.apk"
+          apksigner="${ANDROID_HOME}/build-tools/36.0.0/apksigner"
           version="${GITHUB_REF_NAME#v}"
           artifact="DouyinAssistant-v${version}-debug.apk"
 
-          apksigner verify --verbose "${apk_path}"
+          "${apksigner}" verify --verbose "${apk_path}"
           cp "${apk_path}" "${artifact}"
           sha256sum "${artifact}" > "${artifact}.sha256"
 
