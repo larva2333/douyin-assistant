@@ -1,7 +1,11 @@
 package com.yuhaojun.douyinadskipper;
 
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.SystemClock;
+import android.provider.Settings;
+import android.text.TextUtils;
 
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -18,6 +22,14 @@ final class Diagnostics {
     private static final String KEY_LAST_ACTION = "last_action";
     private static final String KEY_LAST_CLICK = "last_click";
     private static final String KEY_LAST_ERROR = "last_error";
+    private static final String KEY_SERVICE_HEARTBEAT = "service_heartbeat";
+    private static final String KEY_LAST_SERVICE_CHECK = "last_service_check";
+    private static final String KEY_LAST_SERVICE_CHECK_HEALTHY = "last_service_check_healthy";
+
+    static final long SERVICE_ALIVE_TIMEOUT_MS = 12_000L;
+    static final int SERVICE_OFF = 0;
+    static final int SERVICE_LIVE = 1;
+    static final int SERVICE_STALE = 2;
 
     private Diagnostics() {
     }
@@ -27,6 +39,65 @@ final class Diagnostics {
                 .putString(KEY_SERVICE_STATE, state)
                 .putString(KEY_LAST_TIME, now())
                 .apply();
+    }
+
+    static void heartbeat(Context context) {
+        prefs(context).edit()
+                .putLong(KEY_SERVICE_HEARTBEAT, SystemClock.elapsedRealtime())
+                .apply();
+    }
+
+    static void serviceStopped(Context context) {
+        prefs(context).edit()
+                .remove(KEY_SERVICE_HEARTBEAT)
+                .apply();
+        serviceState(context, "已停止");
+    }
+
+    static int serviceStatus(Context context) {
+        boolean switchOn = isServiceSwitchOn(context);
+        boolean alive = isServiceAlive(context);
+        boolean healthy = switchOn && alive;
+        prefs(context).edit()
+                .putLong(KEY_LAST_SERVICE_CHECK, System.currentTimeMillis())
+                .putBoolean(KEY_LAST_SERVICE_CHECK_HEALTHY, healthy)
+                .apply();
+        if (!switchOn) {
+            return SERVICE_OFF;
+        }
+        return alive ? SERVICE_LIVE : SERVICE_STALE;
+    }
+
+    static boolean isServiceSwitchOn(Context context) {
+        String enabledServices = Settings.Secure.getString(
+                context.getContentResolver(),
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        );
+        if (TextUtils.isEmpty(enabledServices)) {
+            return false;
+        }
+
+        ComponentName serviceName = new ComponentName(
+                context,
+                DouyinAdSkipAccessibilityService.class
+        );
+        TextUtils.SimpleStringSplitter splitter = new TextUtils.SimpleStringSplitter(':');
+        splitter.setString(enabledServices);
+        while (splitter.hasNext()) {
+            if (serviceName.equals(ComponentName.unflattenFromString(splitter.next()))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isServiceAlive(Context context) {
+        long last = prefs(context).getLong(KEY_SERVICE_HEARTBEAT, -1L);
+        if (last <= 0L) {
+            return false;
+        }
+        long now = SystemClock.elapsedRealtime();
+        return now >= last && now - last <= SERVICE_ALIVE_TIMEOUT_MS;
     }
 
     static void event(Context context, CharSequence packageName) {
@@ -86,6 +157,7 @@ final class Diagnostics {
         SharedPreferences prefs = prefs(context);
         return "服务: " + prefs.getString(KEY_SERVICE_STATE, "未连接") + "\n"
                 + "时间: " + prefs.getString(KEY_LAST_TIME, "暂无") + "\n"
+                + "辅助功能核对: " + serviceCheckLabel(context) + "\n"
                 + "最近事件包名: " + prefs.getString(KEY_LAST_EVENT_PACKAGE, "暂无") + "\n"
                 + "最近抖音包名: " + prefs.getString(KEY_LAST_TARGET_PACKAGE, "暂无") + "\n"
                 + "最近窗口包名: " + prefs.getString(KEY_LAST_ROOT_PACKAGE, "暂无") + "\n"
@@ -99,12 +171,24 @@ final class Diagnostics {
         SharedPreferences prefs = prefs(context);
         String error = prefs.getString(KEY_LAST_ERROR, "暂无");
         String summary = "服务：" + prefs.getString(KEY_SERVICE_STATE, "未连接") + "\n"
+                + "辅助功能核对：" + serviceCheckLabel(context) + "\n"
                 + "最近检查：" + prefs.getString(KEY_LAST_SCAN, "暂无") + "\n"
                 + "最近动作：" + prefs.getString(KEY_LAST_ACTION, "暂无");
         if (error != null && !"暂无".equals(error) && !error.trim().isEmpty()) {
             summary += "\n异常：" + error;
         }
         return summary;
+    }
+
+    private static String serviceCheckLabel(Context context) {
+        SharedPreferences prefs = prefs(context);
+        long time = prefs.getLong(KEY_LAST_SERVICE_CHECK, 0L);
+        if (time <= 0L) {
+            return "暂无";
+        }
+        String stamp = new SimpleDateFormat("HH:mm:ss", Locale.CHINA).format(new Date(time));
+        return stamp + " · " + (prefs.getBoolean(KEY_LAST_SERVICE_CHECK_HEALTHY, false)
+                ? "正常" : "未运行");
     }
 
     private static SharedPreferences prefs(Context context) {

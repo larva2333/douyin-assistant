@@ -37,8 +37,15 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
     private static final int MAX_CLICK_NODES = 80;
     private static final long ANALYSIS_DELAY_MS = 100L;
     private static final long PERIODIC_SCAN_MS = 500L;
+    private static final long HEARTBEAT_INTERVAL_MS = 3_000L;
     private static final long AUTO_ACTION_COOLDOWN_MS = 450L;
     private static final long AUTO_ACTION_SETTLE_MS = 300L;
+    private static final long LONG_PRESS_DURATION_MS = 500L;
+    private static final long MENU_SETTLE_MS = 240L;
+    private static final int NOT_INTERESTED_RETRY_LIMIT = 2;
+    private static final long NOT_INTERESTED_RETRY_DELAY_MS = 130L;
+    private static final long REASON_SHEET_CHECK_DELAY_MS = 450L;
+    private static final long NOT_INTERESTED_SETTLE_MS = 1_800L;
     private static final long PENDING_FEEDBACK_TIMEOUT_MS = 45_000L;
     private static final long REASON_SHEET_TIMEOUT_MS = 30_000L;
 
@@ -89,6 +96,11 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
         @Override
         public void run() {
             scheduleAnalysis();
+            long now = SystemClock.uptimeMillis();
+            if (now - lastHeartbeatTime >= HEARTBEAT_INTERVAL_MS) {
+                Diagnostics.heartbeat(DouyinAdSkipAccessibilityService.this);
+                lastHeartbeatTime = now;
+            }
             handler.postDelayed(this, PERIODIC_SCAN_MS);
         }
     };
@@ -96,6 +108,7 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
     private boolean analysisScheduled;
     private boolean autoActionInProgress;
     private long lastAutoActionTime;
+    private long lastHeartbeatTime;
     private static long pendingFeedbackTime;
     private static long reasonSheetSeenAt;
 
@@ -135,11 +148,20 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
         super.onServiceConnected();
         Log.i(LOG_TAG, "service connected");
         Diagnostics.serviceState(this, "已连接");
+        Diagnostics.heartbeat(this);
+        lastHeartbeatTime = SystemClock.uptimeMillis();
         Diagnostics.action(this, "后台关键词自动跳过已启动，无悬浮按钮");
         startMonitoringForegroundNotification();
         scheduleAnalysis();
         handler.removeCallbacks(periodicScanRunnable);
         handler.postDelayed(periodicScanRunnable, PERIODIC_SCAN_MS);
+    }
+
+    @Override
+    public boolean onUnbind(Intent intent) {
+        handler.removeCallbacks(periodicScanRunnable);
+        Diagnostics.serviceStopped(this);
+        return super.onUnbind(intent);
     }
 
     @Override
@@ -152,7 +174,7 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
         handler.removeCallbacks(periodicScanRunnable);
         handler.removeCallbacks(analysisRunnable);
         stopForeground(STOP_FOREGROUND_REMOVE);
-        Diagnostics.serviceState(this, "已停止");
+        Diagnostics.serviceStopped(this);
         super.onDestroy();
     }
 
@@ -291,23 +313,34 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
             return;
         }
 
-        boolean sent = dispatchSwipeUp();
+        boolean notInterested = SettingsStore.SKIP_METHOD_NOT_INTERESTED.equals(
+                SettingsStore.getSkipMethod(this)
+        );
+        final FeedSnapshot matchedSnapshot = snapshot.copy();
+        boolean sent = notInterested
+                ? dispatchNotInterested(match, matchedSnapshot)
+                : dispatchSwipeUp();
         lastAutoActionTime = now;
         lastAutoSkippedFingerprint = snapshot.fingerprint;
+        String methodLabel = notInterested ? "点击不感兴趣" : "上滑";
         String action = sent
-                ? "自动跳过：命中“" + match.keyword + "”"
-                : "命中“" + match.keyword + "”，但上滑手势发送失败";
+                ? "自动跳过：命中“" + match.keyword + "”（" + methodLabel + "）"
+                : "命中“" + match.keyword + "”，但" + methodLabel + "发送失败";
         Diagnostics.action(this, action);
         if (sent) {
-            RulesStore.addHistory(
-                    this,
-                    match.keyword,
-                    match.reason,
-                    snapshot.author,
-                    snapshot.caption
-            );
+            if (!notInterested) {
+                RulesStore.addHistory(
+                        this,
+                        match.keyword,
+                        match.reason,
+                        snapshot.author,
+                        snapshot.caption
+                );
+                SkipNotifier.notifySkip(this, match.keyword, snapshot.author, snapshot.caption);
+            }
             autoActionInProgress = true;
-            handler.postDelayed(() -> autoActionInProgress = false, AUTO_ACTION_SETTLE_MS);
+            long settle = notInterested ? NOT_INTERESTED_SETTLE_MS : AUTO_ACTION_SETTLE_MS;
+            handler.postDelayed(() -> autoActionInProgress = false, settle);
         }
     }
 
@@ -716,6 +749,140 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
                 .addStroke(new GestureDescription.StrokeDescription(path, 0L, 120L))
                 .build();
         return dispatchGesture(gesture, null, null);
+    }
+
+    private boolean dispatchNotInterested(
+            RulesStore.KeywordRule rule,
+            FeedSnapshot snapshot
+    ) {
+        if (!dispatchLongPress()) {
+            return false;
+        }
+        handler.postDelayed(
+                () -> clickNotInterestedWithRetry(rule, snapshot, 0),
+                LONG_PRESS_DURATION_MS + MENU_SETTLE_MS
+        );
+        return true;
+    }
+
+    private void clickNotInterestedWithRetry(
+            RulesStore.KeywordRule rule,
+            FeedSnapshot snapshot,
+            int attempt
+    ) {
+        try {
+            if (!clickNotInterested()) {
+                if (attempt < NOT_INTERESTED_RETRY_LIMIT) {
+                    handler.postDelayed(
+                            () -> clickNotInterestedWithRetry(rule, snapshot, attempt + 1),
+                            NOT_INTERESTED_RETRY_DELAY_MS
+                    );
+                } else {
+                    Diagnostics.action(
+                            DouyinAdSkipAccessibilityService.this,
+                            "长按后没找到“不感兴趣”选项，本次未反馈"
+                    );
+                }
+                return;
+            }
+            RulesStore.addHistory(
+                    DouyinAdSkipAccessibilityService.this,
+                    rule.keyword,
+                    rule.reason,
+                    snapshot.author,
+                    snapshot.caption
+            );
+            SkipNotifier.notifySkip(
+                    DouyinAdSkipAccessibilityService.this,
+                    rule.keyword,
+                    snapshot.author,
+                    snapshot.caption
+            );
+            closeReasonSheetIfShown();
+        } catch (Throwable throwable) {
+            Diagnostics.error(DouyinAdSkipAccessibilityService.this, throwable);
+        }
+    }
+
+    private boolean dispatchLongPress() {
+        DisplayMetrics metrics = getResources().getDisplayMetrics();
+        float x = metrics.widthPixels * 0.5f;
+        float y = metrics.heightPixels * 0.5f;
+        Path path = new Path();
+        path.moveTo(x, y);
+        path.lineTo(x + 1, y + 1);
+        GestureDescription gesture = new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(
+                        path, 0L, LONG_PRESS_DURATION_MS
+                ))
+                .build();
+        return dispatchGesture(gesture, null, null);
+    }
+
+    private boolean clickNotInterested() {
+        List<android.view.accessibility.AccessibilityWindowInfo> windows = getWindows();
+        if (windows != null) {
+            for (android.view.accessibility.AccessibilityWindowInfo window : windows) {
+                AccessibilityNodeInfo root = window.getRoot();
+                if (root == null || !isTargetPackage(root.getPackageName())) {
+                    continue;
+                }
+                if (clickNotInterestedInTree(root, 0)) {
+                    return true;
+                }
+            }
+        }
+        AccessibilityNodeInfo activeRoot = getRootInActiveWindow();
+        if (activeRoot != null && isTargetPackage(activeRoot.getPackageName())) {
+            return clickNotInterestedInTree(activeRoot, 0);
+        }
+        return false;
+    }
+
+    private boolean clickNotInterestedInTree(AccessibilityNodeInfo node, int depth) {
+        if (node == null || depth > 40) {
+            return false;
+        }
+        if (matchesNotInterested(node.getText())
+                || matchesNotInterested(node.getContentDescription())) {
+            AccessibilityNodeInfo target = node;
+            for (int level = 0; level < 5 && target != null; level++) {
+                if (target.isClickable()
+                        && target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    Diagnostics.action(this, "已点击“不感兴趣”");
+                    return true;
+                }
+                target = target.getParent();
+            }
+        }
+        int childCount = node.getChildCount();
+        for (int i = 0; i < childCount; i++) {
+            if (clickNotInterestedInTree(node.getChild(i), depth + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean matchesNotInterested(CharSequence value) {
+        return value != null && normalize(value.toString()).equals("不感兴趣");
+    }
+
+    private void closeReasonSheetIfShown() {
+        handler.postDelayed(() -> {
+            try {
+                ScanResult current = scanCurrentTargetWindows();
+                if (current != null && current.isReasonSheet()) {
+                    performGlobalAction(GLOBAL_ACTION_BACK);
+                    Diagnostics.action(
+                            DouyinAdSkipAccessibilityService.this,
+                            "已关闭“不感兴趣”原因页"
+                    );
+                }
+            } catch (Throwable throwable) {
+                Diagnostics.error(DouyinAdSkipAccessibilityService.this, throwable);
+            }
+        }, REASON_SHEET_CHECK_DELAY_MS);
     }
 
     private boolean isTargetPackage(CharSequence packageName) {

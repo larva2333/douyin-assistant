@@ -8,6 +8,8 @@ import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.text.InputType;
 import android.text.TextUtils;
@@ -26,6 +28,16 @@ import java.util.List;
 public class SettingsActivity extends Activity {
     private static final String ACTION_ACCESSIBILITY_DETAILS_SETTINGS =
             "android.settings.ACCESSIBILITY_DETAILS_SETTINGS";
+    private static final long STATUS_CHECK_INTERVAL_MS = 2_000L;
+
+    private final Handler statusHandler = new Handler(Looper.getMainLooper());
+    private final Runnable statusCheckRunnable = new Runnable() {
+        @Override
+        public void run() {
+            updateStatus();
+            statusHandler.postDelayed(this, STATUS_CHECK_INTERVAL_MS);
+        }
+    };
 
     private TextView statusView;
     private TextView diagnosticsView;
@@ -133,6 +145,14 @@ public class SettingsActivity extends Activity {
     protected void onResume() {
         super.onResume();
         renderSettings();
+        statusHandler.removeCallbacks(statusCheckRunnable);
+        statusHandler.postDelayed(statusCheckRunnable, STATUS_CHECK_INTERVAL_MS);
+    }
+
+    @Override
+    protected void onPause() {
+        statusHandler.removeCallbacks(statusCheckRunnable);
+        super.onPause();
     }
 
     private LinearLayout createAccessibilityCard() {
@@ -208,15 +228,22 @@ public class SettingsActivity extends Activity {
     }
 
     private void updateStatus() {
-        boolean enabled = isAccessibilityServiceEnabled();
-        statusView.setText(enabled ? R.string.service_enabled : R.string.service_disabled);
-        statusView.setTextColor(enabled ? UiKit.GREEN : UiKit.ACCENT);
+        int state = Diagnostics.serviceStatus(this);
+        boolean live = state == Diagnostics.SERVICE_LIVE;
+        statusView.setText(
+                state == Diagnostics.SERVICE_LIVE ? R.string.service_enabled
+                        : state == Diagnostics.SERVICE_STALE ? R.string.service_settings_stale
+                        : R.string.service_disabled
+        );
+        statusView.setTextColor(live ? UiKit.GREEN : UiKit.ACCENT);
         statusView.setBackground(UiKit.rounded(
-                enabled ? UiKit.GREEN_SOFT : UiKit.ACCENT_SOFT,
+                live ? UiKit.GREEN_SOFT : UiKit.ACCENT_SOFT,
                 dp(10)
         ));
         accessibilityButton.setText(
-                enabled ? R.string.service_enabled_short : R.string.open_service_settings
+                state == Diagnostics.SERVICE_LIVE ? R.string.service_enabled_short
+                        : state == Diagnostics.SERVICE_STALE ? R.string.service_reopen
+                        : R.string.open_service_settings
         );
         if (diagnosticsView != null) {
             diagnosticsView.setText(Diagnostics.readUserSummary(this));
@@ -402,30 +429,6 @@ public class SettingsActivity extends Activity {
         Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
         intent.setData(Uri.parse("package:" + getPackageName()));
         startActivity(intent);
-    }
-
-    private boolean isAccessibilityServiceEnabled() {
-        String enabledServices = Settings.Secure.getString(
-                getContentResolver(),
-                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        );
-        if (TextUtils.isEmpty(enabledServices)) {
-            return false;
-        }
-
-        ComponentName serviceName = new ComponentName(
-                this,
-                DouyinAdSkipAccessibilityService.class
-        );
-        TextUtils.SimpleStringSplitter splitter = new TextUtils.SimpleStringSplitter(':');
-        splitter.setString(enabledServices);
-        while (splitter.hasNext()) {
-            ComponentName enabledService = ComponentName.unflattenFromString(splitter.next());
-            if (serviceName.equals(enabledService)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private String sourceLabel(String source) {

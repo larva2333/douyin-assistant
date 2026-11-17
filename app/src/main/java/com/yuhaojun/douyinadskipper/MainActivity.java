@@ -1,14 +1,19 @@
 package com.yuhaojun.douyinadskipper;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ComponentName;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.text.InputType;
 import android.text.TextUtils;
@@ -32,10 +37,22 @@ import java.util.List;
 import java.util.Locale;
 
 public class MainActivity extends Activity {
+    static final String EXTRA_OPEN_HISTORY = "extra_open_history";
     private static final String ACTION_ACCESSIBILITY_DETAILS_SETTINGS =
             "android.settings.ACCESSIBILITY_DETAILS_SETTINGS";
     private static final int TAB_HISTORY = 0;
     private static final int TAB_RULES = 1;
+    private static final int REQUEST_POST_NOTIFICATIONS = 41;
+    private static final long STATUS_CHECK_INTERVAL_MS = 2_000L;
+
+    private final Handler statusHandler = new Handler(Looper.getMainLooper());
+    private final Runnable statusCheckRunnable = new Runnable() {
+        @Override
+        public void run() {
+            updateStatus();
+            statusHandler.postDelayed(this, STATUS_CHECK_INTERVAL_MS);
+        }
+    };
 
     private ScrollView scrollView;
     private Button historyTabButton;
@@ -53,6 +70,7 @@ public class MainActivity extends Activity {
     private TextView diagnosticsView;
     private Button clearHistoryButton;
     private Button accessibilityButton;
+    private Button skipMethodButton;
     private Switch autoSkipSwitch;
     private int selectedTab = TAB_HISTORY;
 
@@ -151,12 +169,42 @@ public class MainActivity extends Activity {
 
         setContentView(scrollView);
         switchTab(TAB_HISTORY, false);
+        requestNotificationPermissionIfNeeded();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent != null && intent.getBooleanExtra(EXTRA_OPEN_HISTORY, false)) {
+            switchTab(TAB_HISTORY);
+        }
+    }
+
+    private void requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return;
+        }
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                == PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                REQUEST_POST_NOTIFICATIONS);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         renderAll();
+        statusHandler.removeCallbacks(statusCheckRunnable);
+        statusHandler.postDelayed(statusCheckRunnable, STATUS_CHECK_INTERVAL_MS);
+    }
+
+    @Override
+    protected void onPause() {
+        statusHandler.removeCallbacks(statusCheckRunnable);
+        super.onPause();
     }
 
     private LinearLayout createHistoryContent() {
@@ -307,6 +355,30 @@ public class MainActivity extends Activity {
         card.addView(automationRow, matchWrap());
         addHeaderDivider(card);
 
+        LinearLayout skipMethodRow = new LinearLayout(this);
+        skipMethodRow.setOrientation(LinearLayout.HORIZONTAL);
+        skipMethodRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout skipMethodText = new LinearLayout(this);
+        skipMethodText.setOrientation(LinearLayout.VERTICAL);
+
+        TextView skipMethodTitle = UiKit.text(this, 14, UiKit.TEXT, true);
+        skipMethodTitle.setText(R.string.skip_method_title);
+        skipMethodText.addView(skipMethodTitle, matchWrap());
+
+        TextView skipMethodDescription = UiKit.text(this, 12, UiKit.MUTED, false);
+        skipMethodDescription.setText(R.string.skip_method_description);
+        LinearLayout.LayoutParams skipDescriptionParams = matchWrap();
+        skipDescriptionParams.setMargins(0, dp(4), dp(12), 0);
+        skipMethodText.addView(skipMethodDescription, skipDescriptionParams);
+        skipMethodRow.addView(skipMethodText, weightWrap(1));
+
+        skipMethodButton = UiKit.compactSecondaryButton(this, R.string.skip_method_swipe_up);
+        skipMethodButton.setOnClickListener(view -> showSkipMethodDialog());
+        skipMethodRow.addView(skipMethodButton, wrapWrap());
+        card.addView(skipMethodRow, matchWrap());
+        addHeaderDivider(card);
+
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -410,22 +482,65 @@ public class MainActivity extends Activity {
     }
 
     private void renderAll() {
+        boolean autoSkipEnabled = RulesStore.isAutoSkipEnabled(this);
+        autoSkipSwitch.setChecked(autoSkipEnabled);
+        updateAutoSkipSwitchLabel(autoSkipEnabled);
         updateStatus();
         renderHistory();
         renderRules();
     }
 
     private void updateStatus() {
-        boolean autoSkipEnabled = RulesStore.isAutoSkipEnabled(this);
-        autoSkipSwitch.setChecked(autoSkipEnabled);
-        updateAutoSkipSwitchLabel(autoSkipEnabled);
-        boolean enabled = isAccessibilityServiceEnabled();
-        statusView.setText(enabled ? R.string.service_on_short : R.string.service_off_short);
-        statusView.setTextColor(enabled ? UiKit.GREEN : UiKit.ACCENT);
+        updateSkipMethodButton();
+        int state = Diagnostics.serviceStatus(this);
+        boolean live = state == Diagnostics.SERVICE_LIVE;
+        statusView.setText(
+                state == Diagnostics.SERVICE_LIVE ? R.string.service_on_short
+                        : state == Diagnostics.SERVICE_STALE ? R.string.service_on_stale
+                        : R.string.service_off_short
+        );
+        statusView.setTextColor(live ? UiKit.GREEN : UiKit.ACCENT);
         accessibilityButton.setText(
-                enabled ? R.string.view_service_settings : R.string.enable_service_settings
+                state == Diagnostics.SERVICE_LIVE ? R.string.view_service_settings
+                        : state == Diagnostics.SERVICE_STALE ? R.string.service_reopen
+                        : R.string.enable_service_settings
         );
         diagnosticsView.setText(Diagnostics.readUserSummary(this));
+    }
+
+    private void updateSkipMethodButton() {
+        if (skipMethodButton == null) {
+            return;
+        }
+        skipMethodButton.setText(
+                SettingsStore.SKIP_METHOD_NOT_INTERESTED.equals(
+                        SettingsStore.getSkipMethod(this)
+                ) ? R.string.skip_method_not_interested
+                        : R.string.skip_method_swipe_up
+        );
+    }
+
+    private void showSkipMethodDialog() {
+        final String[] values = {
+                SettingsStore.SKIP_METHOD_SWIPE_UP,
+                SettingsStore.SKIP_METHOD_NOT_INTERESTED
+        };
+        CharSequence[] labels = {
+                getString(R.string.skip_method_swipe_up),
+                getString(R.string.skip_method_not_interested)
+        };
+        int checked = SettingsStore.SKIP_METHOD_NOT_INTERESTED.equals(
+                SettingsStore.getSkipMethod(this)
+        ) ? 1 : 0;
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.skip_method_title)
+                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
+                    SettingsStore.setSkipMethod(this, values[which]);
+                    updateSkipMethodButton();
+                    dialog.dismiss();
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
     }
 
     private void updateAutoSkipSwitchLabel(boolean enabled) {
@@ -860,6 +975,7 @@ public class MainActivity extends Activity {
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.clear, (dialog, which) -> {
                     RulesStore.clearHistory(this);
+                    SkipNotifier.clear(this);
                     renderHistory();
                 })
                 .show();
@@ -882,30 +998,6 @@ public class MainActivity extends Activity {
         Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
         intent.setData(Uri.parse("package:" + getPackageName()));
         startActivity(intent);
-    }
-
-    private boolean isAccessibilityServiceEnabled() {
-        String enabledServices = Settings.Secure.getString(
-                getContentResolver(),
-                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        );
-        if (TextUtils.isEmpty(enabledServices)) {
-            return false;
-        }
-
-        ComponentName serviceName = new ComponentName(
-                this,
-                DouyinAdSkipAccessibilityService.class
-        );
-        TextUtils.SimpleStringSplitter splitter = new TextUtils.SimpleStringSplitter(':');
-        splitter.setString(enabledServices);
-        while (splitter.hasNext()) {
-            ComponentName enabledService = ComponentName.unflattenFromString(splitter.next());
-            if (serviceName.equals(enabledService)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private String sourceLabel(String source) {
