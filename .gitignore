@@ -11,3 +11,5 @@
 .idea/
 .DS_Store
 .workbuddy/
+shot_*.png
+crop_*.png

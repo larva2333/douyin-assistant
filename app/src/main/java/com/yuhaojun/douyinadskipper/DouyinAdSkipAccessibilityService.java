@@ -2,12 +2,12 @@ package com.yuhaojun.douyinadskipper;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
-import android.app.Notification;
-import android.app.NotificationChannel;
 import android.app.NotificationManager;
-import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
-import android.content.pm.ServiceInfo;
+import android.content.IntentFilter;
+import android.content.pm.ApplicationInfo;
 import android.graphics.Path;
 import android.graphics.Rect;
 import android.os.Build;
@@ -31,8 +31,15 @@ import java.util.regex.Pattern;
 
 public class DouyinAdSkipAccessibilityService extends AccessibilityService {
     private static final String LOG_TAG = "DouyinKeywordSkip";
+    private static final String TEST_BANNER_ACTION = "com.yuhaojun.douyinadskipper.TEST_BANNER";
     private static final String MONITOR_CHANNEL_ID = "douyin_keyword_monitor";
     private static final int MONITOR_NOTIFICATION_ID = 1024;
+    private static final int LEGACY_SKIP_NOTIFICATION_ID = 2048;
+    private static final String[] LEGACY_SKIP_CHANNEL_IDS = {
+            "douyin_skip_events",
+            "douyin_skip_events_v2",
+            "douyin_skip_events_v3"
+    };
     private static final int MAX_NODES_TO_SCAN = 1800;
     private static final int MAX_CLICK_NODES = 80;
     private static final long ANALYSIS_DELAY_MS = 100L;
@@ -91,6 +98,15 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
     private static final Pattern HASHTAG_PATTERN = Pattern.compile("#([^#\\s，。！？,.!?|｜]+)");
 
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private SkipBanner skipBanner;
+    private final BroadcastReceiver testBannerReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            Log.i(LOG_TAG, "test banner broadcast received");
+            Diagnostics.action(DouyinAdSkipAccessibilityService.this, "收到横幅测试广播");
+            showSkipBanner("测试关键词", "预览作者", "这条是跳过横幅的样式预览");
+        }
+    };
     private final Runnable analysisRunnable = this::analyzeCurrentWindow;
     private final Runnable periodicScanRunnable = new Runnable() {
         @Override
@@ -151,7 +167,9 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
         Diagnostics.heartbeat(this);
         lastHeartbeatTime = SystemClock.uptimeMillis();
         Diagnostics.action(this, "后台关键词自动跳过已启动，无悬浮按钮");
-        startMonitoringForegroundNotification();
+        clearLegacyMonitoringNotification();
+        skipBanner = new SkipBanner(this);
+        registerTestBannerReceiver();
         scheduleAnalysis();
         handler.removeCallbacks(periodicScanRunnable);
         handler.postDelayed(periodicScanRunnable, PERIODIC_SCAN_MS);
@@ -173,59 +191,73 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
     public void onDestroy() {
         handler.removeCallbacks(periodicScanRunnable);
         handler.removeCallbacks(analysisRunnable);
+        if (skipBanner != null) {
+            skipBanner.hide();
+            skipBanner = null;
+        }
+        unregisterTestBannerReceiver();
         stopForeground(STOP_FOREGROUND_REMOVE);
         Diagnostics.serviceStopped(this);
         super.onDestroy();
     }
 
-    private void startMonitoringForegroundNotification() {
-        NotificationManager manager = getSystemService(NotificationManager.class);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager != null) {
-            NotificationChannel channel = new NotificationChannel(
-                    MONITOR_CHANNEL_ID,
-                    "关键词自动跳过",
-                    NotificationManager.IMPORTANCE_LOW
-            );
-            channel.setDescription("保持抖音关键词检测在后台持续运行");
-            channel.setShowBadge(false);
-            manager.createNotificationChannel(channel);
+    private void showSkipBanner(String keyword, String author, String caption) {
+        if (skipBanner == null) {
+            return;
         }
-
-        Intent openIntent = new Intent(this, MainActivity.class);
-        openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        PendingIntent contentIntent = PendingIntent.getActivity(
-                this,
-                0,
-                openIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-        );
-
-        Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                ? new Notification.Builder(this, MONITOR_CHANNEL_ID)
-                : new Notification.Builder(this);
-        builder.setSmallIcon(android.R.drawable.ic_menu_manage)
-                .setContentTitle("抖音助手正在运行")
-                .setContentText("关键词自动跳过监控中")
-                .setContentIntent(contentIntent)
-                .setOngoing(true)
-                .setCategory(Notification.CATEGORY_SERVICE)
-                .setShowWhen(false);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
-        }
-
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                startForeground(
-                        MONITOR_NOTIFICATION_ID,
-                        builder.build(),
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-                );
+            skipBanner.show(keyword, author, caption);
+        } catch (Throwable throwable) {
+            // 横幅失败不能影响跳过流程，但要把原因记下来
+            Diagnostics.error(this, throwable);
+            Log.e(LOG_TAG, "show skip banner failed", throwable);
+        }
+    }
+
+    /**
+     * 调试包专用：用 adb 发广播就能预览横幅样式，正式包不注册。
+     */
+    private void registerTestBannerReceiver() {
+        if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0) {
+            return;
+        }
+        IntentFilter filter = new IntentFilter(TEST_BANNER_ACTION);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(testBannerReceiver, filter, Context.RECEIVER_EXPORTED);
             } else {
-                startForeground(MONITOR_NOTIFICATION_ID, builder.build());
+                registerReceiver(testBannerReceiver, filter);
             }
         } catch (RuntimeException exception) {
             Diagnostics.error(this, exception);
+        }
+    }
+
+    private void unregisterTestBannerReceiver() {
+        try {
+            unregisterReceiver(testBannerReceiver);
+        } catch (RuntimeException ignored) {
+            // 未注册
+        }
+    }
+
+    /**
+     * 旧版本靠前台服务通知保活，新版本不再常驻通知。
+     * 服务启动时顺手清掉老版本遗留的那条通知和空渠道。
+     */
+    private void clearLegacyMonitoringNotification() {
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager == null) {
+            return;
+        }
+        manager.cancel(MONITOR_NOTIFICATION_ID);
+        // 跳过提示已改为自绘横幅，清掉旧版本遗留的通知与渠道
+        manager.cancel(LEGACY_SKIP_NOTIFICATION_ID);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            manager.deleteNotificationChannel(MONITOR_CHANNEL_ID);
+            for (String channelId : LEGACY_SKIP_CHANNEL_IDS) {
+                manager.deleteNotificationChannel(channelId);
+            }
         }
     }
 
@@ -336,7 +368,7 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
                         snapshot.author,
                         snapshot.caption
                 );
-                SkipNotifier.notifySkip(this, match.keyword, snapshot.author, snapshot.caption);
+                showSkipBanner(match.keyword, snapshot.author, snapshot.caption);
             }
             autoActionInProgress = true;
             long settle = notInterested ? NOT_INTERESTED_SETTLE_MS : AUTO_ACTION_SETTLE_MS;
@@ -792,12 +824,7 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
                     snapshot.author,
                     snapshot.caption
             );
-            SkipNotifier.notifySkip(
-                    DouyinAdSkipAccessibilityService.this,
-                    rule.keyword,
-                    snapshot.author,
-                    snapshot.caption
-            );
+            showSkipBanner(rule.keyword, snapshot.author, snapshot.caption);
             closeReasonSheetIfShown();
         } catch (Throwable throwable) {
             Diagnostics.error(DouyinAdSkipAccessibilityService.this, throwable);

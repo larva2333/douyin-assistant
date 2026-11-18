@@ -1,16 +1,13 @@
 package com.yuhaojun.douyinadskipper;
 
-import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ComponentName;
 import android.content.Intent;
-import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -42,7 +39,6 @@ public class MainActivity extends Activity {
             "android.settings.ACCESSIBILITY_DETAILS_SETTINGS";
     private static final int TAB_HISTORY = 0;
     private static final int TAB_RULES = 1;
-    private static final int REQUEST_POST_NOTIFICATIONS = 41;
     private static final long STATUS_CHECK_INTERVAL_MS = 2_000L;
 
     private final Handler statusHandler = new Handler(Looper.getMainLooper());
@@ -169,7 +165,6 @@ public class MainActivity extends Activity {
 
         setContentView(scrollView);
         switchTab(TAB_HISTORY, false);
-        requestNotificationPermissionIfNeeded();
     }
 
     @Override
@@ -179,18 +174,6 @@ public class MainActivity extends Activity {
         if (intent != null && intent.getBooleanExtra(EXTRA_OPEN_HISTORY, false)) {
             switchTab(TAB_HISTORY);
         }
-    }
-
-    private void requestNotificationPermissionIfNeeded() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            return;
-        }
-        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-                == PackageManager.PERMISSION_GRANTED) {
-            return;
-        }
-        requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},
-                REQUEST_POST_NOTIFICATIONS);
     }
 
     @Override
@@ -975,7 +958,6 @@ public class MainActivity extends Activity {
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.clear, (dialog, which) -> {
                     RulesStore.clearHistory(this);
-                    SkipNotifier.clear(this);
                     renderHistory();
                 })
                 .show();
