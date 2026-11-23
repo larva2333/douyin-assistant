@@ -165,9 +165,12 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
         Log.i(LOG_TAG, "service connected");
         Diagnostics.serviceState(this, "已连接");
         Diagnostics.heartbeat(this);
+        Diagnostics.markEverEnabled(this);
         lastHeartbeatTime = SystemClock.uptimeMillis();
         Diagnostics.action(this, "后台关键词自动跳过已启动，无悬浮按钮");
         clearLegacyMonitoringNotification();
+        ServiceGuardNotifier.clear(this);
+        ServiceWatchdog.schedule(this);
         skipBanner = new SkipBanner(this);
         registerTestBannerReceiver();
         scheduleAnalysis();
@@ -179,6 +182,7 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
     public boolean onUnbind(Intent intent) {
         handler.removeCallbacks(periodicScanRunnable);
         Diagnostics.serviceStopped(this);
+        notifyServiceDown();
         return super.onUnbind(intent);
     }
 
@@ -198,7 +202,25 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
         unregisterTestBannerReceiver();
         stopForeground(STOP_FOREGROUND_REMOVE);
         Diagnostics.serviceStopped(this);
+        notifyServiceDown();
         super.onDestroy();
+    }
+
+    /**
+     * 服务主动结束时立刻提醒，不用等 15 分钟一次的巡检。
+     * 进程被系统直接杀掉时走不到这里，由 {@link ServiceWatchdog} 兜底。
+     */
+    private void notifyServiceDown() {
+        try {
+            ServiceGuardNotifier.notifyDown(
+                    this,
+                    Diagnostics.isServiceSwitchOn(this)
+                            ? ServiceGuardNotifier.REASON_STOPPED
+                            : ServiceGuardNotifier.REASON_DISABLED
+            );
+        } catch (RuntimeException exception) {
+            Diagnostics.error(this, exception);
+        }
     }
 
     private void showSkipBanner(String keyword, String author, String caption) {

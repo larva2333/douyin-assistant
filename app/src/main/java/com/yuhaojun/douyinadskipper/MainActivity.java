@@ -1,13 +1,16 @@
 package com.yuhaojun.douyinadskipper;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ComponentName;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -39,6 +42,7 @@ public class MainActivity extends Activity {
             "android.settings.ACCESSIBILITY_DETAILS_SETTINGS";
     private static final int TAB_HISTORY = 0;
     private static final int TAB_RULES = 1;
+    private static final int REQUEST_POST_NOTIFICATIONS = 41;
     private static final long STATUS_CHECK_INTERVAL_MS = 2_000L;
 
     private final Handler statusHandler = new Handler(Looper.getMainLooper());
@@ -165,6 +169,25 @@ public class MainActivity extends Activity {
 
         setContentView(scrollView);
         switchTab(TAB_HISTORY, false);
+        requestNotificationPermissionIfNeeded();
+    }
+
+    /**
+     * 失效提醒靠通知栏常驻条目，Android 13+ 没有这个权限就什么都发不出来。
+     * 一进应用就申请，别等到服务已经挂了才想起来要权限。
+     */
+    private void requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return;
+        }
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                == PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        requestPermissions(
+                new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                REQUEST_POST_NOTIFICATIONS
+        );
     }
 
     @Override
@@ -180,6 +203,11 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         renderAll();
+        // 打开应用时确认巡检还挂着；服务已经活着就把失效提醒撤掉
+        ServiceWatchdog.schedule(this);
+        if (Diagnostics.serviceStatus(this) == Diagnostics.SERVICE_LIVE) {
+            ServiceGuardNotifier.clear(this);
+        }
         statusHandler.removeCallbacks(statusCheckRunnable);
         statusHandler.postDelayed(statusCheckRunnable, STATUS_CHECK_INTERVAL_MS);
     }

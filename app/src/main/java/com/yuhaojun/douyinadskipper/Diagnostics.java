@@ -25,8 +25,11 @@ final class Diagnostics {
     private static final String KEY_SERVICE_HEARTBEAT = "service_heartbeat";
     private static final String KEY_LAST_SERVICE_CHECK = "last_service_check";
     private static final String KEY_LAST_SERVICE_CHECK_HEALTHY = "last_service_check_healthy";
+    private static final String KEY_EVER_ENABLED = "service_ever_enabled";
 
     static final long SERVICE_ALIVE_TIMEOUT_MS = 12_000L;
+    /** 后台巡检用宽松阈值：息屏时进程可能被冻结，心跳会停几分钟，不能当成失效。 */
+    static final long WATCHDOG_ALIVE_TIMEOUT_MS = 10 * 60_000L;
     static final int SERVICE_OFF = 0;
     static final int SERVICE_LIVE = 1;
     static final int SERVICE_STALE = 2;
@@ -55,8 +58,12 @@ final class Diagnostics {
     }
 
     static int serviceStatus(Context context) {
+        return serviceStatus(context, SERVICE_ALIVE_TIMEOUT_MS);
+    }
+
+    static int serviceStatus(Context context, long aliveTimeoutMs) {
         boolean switchOn = isServiceSwitchOn(context);
-        boolean alive = isServiceAlive(context);
+        boolean alive = isServiceAlive(context, aliveTimeoutMs);
         boolean healthy = switchOn && alive;
         prefs(context).edit()
                 .putLong(KEY_LAST_SERVICE_CHECK, System.currentTimeMillis())
@@ -66,6 +73,15 @@ final class Diagnostics {
             return SERVICE_OFF;
         }
         return alive ? SERVICE_LIVE : SERVICE_STALE;
+    }
+
+    /** 记录用户确实开过一次，避免刚装完就挂失效提醒。 */
+    static void markEverEnabled(Context context) {
+        prefs(context).edit().putBoolean(KEY_EVER_ENABLED, true).apply();
+    }
+
+    static boolean hasEverEnabled(Context context) {
+        return prefs(context).getBoolean(KEY_EVER_ENABLED, false);
     }
 
     static boolean isServiceSwitchOn(Context context) {
@@ -91,13 +107,13 @@ final class Diagnostics {
         return false;
     }
 
-    private static boolean isServiceAlive(Context context) {
+    private static boolean isServiceAlive(Context context, long timeoutMs) {
         long last = prefs(context).getLong(KEY_SERVICE_HEARTBEAT, -1L);
         if (last <= 0L) {
             return false;
         }
         long now = SystemClock.elapsedRealtime();
-        return now >= last && now - last <= SERVICE_ALIVE_TIMEOUT_MS;
+        return now >= last && now - last <= timeoutMs;
     }
 
     static void event(Context context, CharSequence packageName) {
