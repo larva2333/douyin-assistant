@@ -17,6 +17,10 @@ final class RulesStore {
     static final String SOURCE_MUSIC = "music";
     static final String SOURCE_TEXT = "text";
     static final String SOURCE_CONTENT_TYPE = "content_type";
+    static final String SOURCE_SEPARATOR = ",";
+
+    static final String MATCH_CONTAINS = "contains";
+    static final String MATCH_EXACT = "exact";
 
     private static final String PREFS_NAME = "auto_skip_rules";
     private static final String KEY_ENABLED = "enabled";
@@ -33,6 +37,7 @@ final class RulesStore {
         String keyword;
         String reason;
         String source;
+        String matchMode;
         boolean enabled;
         long createdAt;
     }
@@ -64,7 +69,8 @@ final class RulesStore {
                 rule.id = object.optString("id", UUID.randomUUID().toString());
                 rule.keyword = object.optString("keyword", "");
                 rule.reason = object.optString("reason", "");
-                rule.source = object.optString("source", SOURCE_TEXT);
+                rule.source = normalizeSources(object.optString("source", SOURCE_TEXT));
+                rule.matchMode = validMatchMode(object.optString("matchMode", MATCH_CONTAINS));
                 rule.enabled = object.optBoolean("enabled", true);
                 rule.createdAt = object.optLong("createdAt", System.currentTimeMillis());
                 if (!rule.keyword.isEmpty()) {
@@ -81,18 +87,23 @@ final class RulesStore {
             Context context,
             String keyword,
             String reason,
-            String source
+            String source,
+            String matchMode
     ) {
         String normalizedKeyword = normalize(keyword);
         if (normalizedKeyword.isEmpty()) {
             return;
         }
+        String normalizedSources = normalizeSources(source);
+        String validMode = validMatchMode(matchMode);
         List<KeywordRule> rules = getRules(context);
         for (KeywordRule rule : rules) {
             if (normalize(rule.keyword).equalsIgnoreCase(normalizedKeyword)
-                    && validSource(rule.source).equals(validSource(source))) {
+                    && normalizedSources.equals(normalizeSources(rule.source))
+                    && validMode.equals(validMatchMode(rule.matchMode))) {
                 rule.reason = safe(reason);
-                rule.source = validSource(source);
+                rule.source = normalizedSources;
+                rule.matchMode = validMode;
                 rule.enabled = true;
                 saveRules(context, rules);
                 return;
@@ -103,7 +114,8 @@ final class RulesStore {
         rule.id = UUID.randomUUID().toString();
         rule.keyword = keyword.trim();
         rule.reason = safe(reason);
-        rule.source = validSource(source);
+        rule.source = normalizedSources;
+        rule.matchMode = validMode;
         rule.enabled = true;
         rule.createdAt = System.currentTimeMillis();
         rules.add(0, rule);
@@ -118,6 +130,8 @@ final class RulesStore {
             String id,
             String keyword,
             String reason,
+            String source,
+            String matchMode,
             boolean enabled
     ) {
         String normalizedKeyword = normalize(keyword);
@@ -129,6 +143,8 @@ final class RulesStore {
             if (rule.id.equals(id)) {
                 rule.keyword = keyword.trim();
                 rule.reason = safe(reason);
+                rule.source = normalizeSources(source);
+                rule.matchMode = validMatchMode(matchMode);
                 rule.enabled = enabled;
                 break;
             }
@@ -208,6 +224,7 @@ final class RulesStore {
                 object.put("keyword", rule.keyword);
                 object.put("reason", rule.reason);
                 object.put("source", rule.source);
+                object.put("matchMode", rule.matchMode);
                 object.put("enabled", rule.enabled);
                 object.put("createdAt", rule.createdAt);
             } catch (JSONException ignored) {
@@ -236,13 +253,65 @@ final class RulesStore {
         prefs(context).edit().putString(KEY_HISTORY, array.toString()).apply();
     }
 
-    private static String validSource(String source) {
+    /** 规范化为去重、有序、逗号分隔的 source 集合；空集合回退到 text。兼容旧的单值数据。 */
+    static String normalizeSources(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return SOURCE_TEXT;
+        }
+        String[] parts = raw.split(SOURCE_SEPARATOR);
+        StringBuilder builder = new StringBuilder();
+        for (String part : parts) {
+            String value = singleSource(part.trim());
+            if (value == null || containsSource(builder, value)) {
+                continue;
+            }
+            if (builder.length() > 0) {
+                builder.append(SOURCE_SEPARATOR);
+            }
+            builder.append(value);
+        }
+        return builder.length() == 0 ? SOURCE_TEXT : builder.toString();
+    }
+
+    /** range 选择变化时，检查当前多选里是否包含某一项。 */
+    static boolean hasSource(String sources, String source) {
+        if (sources == null || source == null) {
+            return false;
+        }
+        for (String part : sources.split(SOURCE_SEPARATOR)) {
+            if (source.equals(part.trim())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean containsSource(StringBuilder builder, String value) {
+        for (String part : builder.toString().split(SOURCE_SEPARATOR)) {
+            if (part.equals(value)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String singleSource(String source) {
         if (SOURCE_AUTHOR.equals(source)
                 || SOURCE_MUSIC.equals(source)
+                || SOURCE_TEXT.equals(source)
                 || SOURCE_CONTENT_TYPE.equals(source)) {
             return source;
         }
-        return SOURCE_TEXT;
+        return null;
+    }
+
+    static String validSource(String source) {
+        String normalized = singleSource(source);
+        return normalized == null ? SOURCE_TEXT : normalized;
+    }
+
+    static String validMatchMode(String matchMode) {
+        return MATCH_EXACT.equals(matchMode) ? MATCH_EXACT : MATCH_CONTAINS;
     }
 
     private static String normalize(String value) {

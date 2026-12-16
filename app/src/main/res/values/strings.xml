@@ -63,6 +63,17 @@
     <string name="reason_hint">跳过原因，例如“制造对立”或“不想看这个作者”</string>
     <string name="keyword_required">关键词不能为空</string>
     <string name="manual_add_reason">手动添加</string>
+    <string name="field_keyword">关键词</string>
+    <string name="field_scope">匹配范围</string>
+    <string name="field_mode">匹配方式</string>
+    <string name="field_reason">跳过原因（选填）</string>
+    <string name="scope_author">作者名字</string>
+    <string name="scope_content">视频内容</string>
+    <string name="scope_music">背景音乐</string>
+    <string name="scope_content_type">题材</string>
+    <string name="scope_required">至少选择一个匹配范围</string>
+    <string name="mode_contains">包含</string>
+    <string name="mode_exact">完全匹配</string>
     <string name="rule_detail">来源：%1$s\n原因：%2$s</string>
     <string name="enabled">启用</string>
     <string name="edit">编辑</string>

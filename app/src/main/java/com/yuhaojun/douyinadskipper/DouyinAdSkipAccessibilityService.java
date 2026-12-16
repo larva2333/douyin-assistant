@@ -94,6 +94,14 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
     private static final Set<String> FEEDBACK_MENU_LABELS = new HashSet<>(Arrays.asList(
             "不感兴趣", "举报", "清屏播放", "添加至稍后再看"
     ));
+    // 评论面板会盖在视频之上，此时 desc/title 等播放页节点仍在树里，
+    // 必须靠这些锚点把“正在看评论”排除掉，否则会在评论页误触发上滑。
+    private static final String[] COMMENT_SHEET_ANCHOR_TEXTS = {
+            "全部评论", "说点什么", "留下你的精彩评论吧", "发表评论", "写评论"
+    };
+    private static final Set<String> COMMENT_SHEET_LABELS = new HashSet<>(Arrays.asList(
+            "全部评论", "说点什么", "留下你的精彩评论吧", "发表评论", "写评论"
+    ));
 
     private static final Pattern HASHTAG_PATTERN = Pattern.compile("#([^#\\s，。！？,.!?|｜]+)");
 
@@ -130,6 +138,7 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
 
     private static FeedSnapshot lastFeedSnapshot;
     private static FeedSnapshot pendingFeedback;
+    private static boolean lastPlaybackPageKnown;
     private static String reasonSheetAuthor = "";
     private static String reasonSheetMusic = "";
     private String lastAutoSkippedFingerprint = "";
@@ -320,6 +329,20 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
                 return;
             }
 
+            // 只把“当前活跃窗口确实是视频播放页”当作可跳过的场景。
+            // 评论面板、搜索页、个人主页等即使残留了文案节点，也不能触发上滑。
+            if (!current.isPlaybackPage()) {
+                if (lastPlaybackPageKnown) {
+                    Diagnostics.scan(this, "已离开视频播放页，自动跳过暂停");
+                    lastPlaybackPageKnown = false;
+                }
+                return;
+            }
+            if (!lastPlaybackPageKnown) {
+                Diagnostics.scan(this, "已进入视频播放页，自动跳过可用");
+                lastPlaybackPageKnown = true;
+            }
+
             if (!current.snapshot.isValid()) {
                 return;
             }
@@ -406,16 +429,22 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
                 continue;
             }
             String keyword = normalize(rule.keyword);
-            boolean matched;
-            if (RulesStore.SOURCE_AUTHOR.equals(rule.source)) {
-                matched = normalize(snapshot.author).contains(keyword);
-            } else if (RulesStore.SOURCE_MUSIC.equals(rule.source)) {
-                matched = normalize(snapshot.music).contains(keyword);
-            } else if (RulesStore.SOURCE_CONTENT_TYPE.equals(rule.source)) {
-                matched = normalize(snapshot.mediaType).equals(keyword);
-            } else {
-                matched = normalize(snapshot.caption).contains(keyword)
-                        || normalize(snapshot.tags).contains(keyword);
+            boolean exact = RulesStore.MATCH_EXACT.equals(rule.matchMode);
+            // 多选范围：任一命中即算命中
+            boolean matched = false;
+            if (RulesStore.hasSource(rule.source, RulesStore.SOURCE_AUTHOR)) {
+                matched |= matchesValue(normalize(snapshot.author), keyword, exact);
+            }
+            if (!matched && RulesStore.hasSource(rule.source, RulesStore.SOURCE_MUSIC)) {
+                matched |= matchesValue(normalize(snapshot.music), keyword, exact);
+            }
+            if (!matched && RulesStore.hasSource(rule.source, RulesStore.SOURCE_CONTENT_TYPE)) {
+                // 题材是枚举值，始终按完全匹配，匹配方式对它无意义
+                matched |= normalize(snapshot.mediaType).equals(keyword);
+            }
+            if (!matched && RulesStore.hasSource(rule.source, RulesStore.SOURCE_TEXT)) {
+                matched = matchesValue(normalize(snapshot.caption), keyword, exact)
+                        || matchesTag(snapshot.tags, keyword, exact);
             }
             if (matched && keyword.length() > bestLength) {
                 best = rule;
@@ -423,6 +452,26 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
             }
         }
         return best;
+    }
+
+    private boolean matchesValue(String target, String keyword, boolean exact) {
+        return exact ? target.equals(keyword) : target.contains(keyword);
+    }
+
+    /** tags 是空格分隔的多个 #话题；完全匹配时逐个话题比对，避免整串不等就漏判。 */
+    private boolean matchesTag(String tags, String keyword, boolean exact) {
+        if (tags == null || tags.isEmpty()) {
+            return false;
+        }
+        if (!exact) {
+            return normalize(tags).contains(keyword);
+        }
+        for (String tag : tags.split("\\s+")) {
+            if (!tag.isEmpty() && normalize(tag).equals(keyword)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void handleReasonClick(String clickedLabels) {
@@ -536,7 +585,7 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
             }
 
             if (!keyword.isEmpty()) {
-                RulesStore.addOrUpdateRule(this, keyword, reason, source);
+                RulesStore.addOrUpdateRule(this, keyword, reason, source, RulesStore.MATCH_CONTAINS);
                 learned++;
                 learnedDescriptions.add(keyword + "（" + label + "）");
             }
@@ -593,6 +642,10 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
         for (String text : FEEDBACK_MENU_ANCHOR_TEXTS) {
             collector.visitKnownText(root, text);
         }
+        for (String text : COMMENT_SHEET_ANCHOR_TEXTS) {
+            collector.visitKnownText(root, text);
+        }
+        collector.visitKnownText(root, "评论");
         if (!result.isReasonSheet()
                 && !result.isFeedbackMenu()
                 && result.caption.isEmpty()
@@ -605,19 +658,27 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
     }
 
     private ScanResult scanCurrentTargetWindows() {
+        // 只分析当前活跃窗口。后台/残留的抖音窗口不能再被用来判断视频状态，
+        // 否则用户已经切到评论、搜索或别的 App 时仍可能触发上滑。
         ScanResult bestFeed = null;
+        boolean sawActiveTargetWindow = false;
         List<android.view.accessibility.AccessibilityWindowInfo> windows = getWindows();
         if (windows != null) {
             for (android.view.accessibility.AccessibilityWindowInfo window : windows) {
+                if (!window.isActive()) {
+                    continue;
+                }
                 AccessibilityNodeInfo root = window.getRoot();
                 if (root == null || !isTargetPackage(root.getPackageName())) {
                     continue;
                 }
+                sawActiveTargetWindow = true;
                 ScanResult candidate = scanRoot(root);
                 if (candidate.isReasonSheet() || candidate.isFeedbackMenu()) {
                     return candidate;
                 }
-                if (candidate.snapshot.isValid()
+                if (candidate.isPlaybackPage()
+                        && candidate.snapshot.isValid()
                         && (bestFeed == null
                         || candidate.relevanceScore > bestFeed.relevanceScore)) {
                     bestFeed = candidate;
@@ -627,19 +688,23 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
         if (bestFeed != null) {
             return bestFeed;
         }
+        if (sawActiveTargetWindow) {
+            // 抖音在当前界面，但找不到“活跃的播放页”——大概率是评论/搜索/主页。
+            return null;
+        }
 
+        // 某些机型 getWindows() 拿不到活跃窗口，退回当前活跃窗口，但仍要求播放页判定。
         AccessibilityNodeInfo activeRoot = getRootInActiveWindow();
         if (activeRoot != null && isTargetPackage(activeRoot.getPackageName())) {
             ScanResult candidate = scanRoot(activeRoot);
             if (candidate.isReasonSheet() || candidate.isFeedbackMenu()) {
                 return candidate;
             }
-            if (candidate.snapshot.isValid()
-                    && (bestFeed == null || candidate.relevanceScore > bestFeed.relevanceScore)) {
-                bestFeed = candidate;
+            if (candidate.isPlaybackPage() && candidate.snapshot.isValid()) {
+                return candidate;
             }
         }
-        return bestFeed;
+        return null;
     }
 
     private String collectNodeLabels(AccessibilityNodeInfo node, int limit) {
@@ -1009,10 +1074,23 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
             if (visibleOnScreen && !description.isEmpty()) {
                 result.labels.add(description);
             }
+            String viewId = node.getViewIdResourceName();
+            if (visibleOnScreen && !text.isEmpty()) {
+                if (DOUYIN_CAPTION_VIEW_ID.equals(viewId)) {
+                    result.captionViewIdFound = true;
+                }
+                if (DOUYIN_AUTHOR_VIEW_ID.equals(viewId) && text.startsWith("@")) {
+                    result.authorViewIdFound = true;
+                }
+                if (DOUYIN_MEDIA_TYPE_VIEW_ID.equals(viewId)) {
+                    result.mediaType = normalizeMediaType(text);
+                }
+            }
+
             if (visibleOnScreen
-                    && !text.isEmpty()
-                    && DOUYIN_MEDIA_TYPE_VIEW_ID.equals(node.getViewIdResourceName())) {
-                result.mediaType = normalizeMediaType(text);
+                    && node.isEditable()
+                    && (text.contains("评论") || description.contains("评论"))) {
+                result.editableCommentField = true;
             }
 
             if (visibleOnScreen
@@ -1021,11 +1099,14 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
                     && text.length() <= 80) {
                 result.author = text;
             }
-            if (visibleOnScreen && result.music.isEmpty() && description.startsWith("音乐，")) {
-                String extracted = description.substring(3);
-                extracted = extracted.replaceFirst("，按钮$", "").trim();
-                if (!extracted.isEmpty()) {
-                    result.music = extracted;
+            if (visibleOnScreen && description.startsWith("音乐，")) {
+                result.musicNodeFound = true;
+                if (result.music.isEmpty()) {
+                    String extracted = description.substring(3);
+                    extracted = extracted.replaceFirst("，按钮$", "").trim();
+                    if (!extracted.isEmpty()) {
+                        result.music = extracted;
+                    }
                 }
             }
 
@@ -1135,6 +1216,30 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
         String tags = "";
         String fingerprint = "";
         int relevanceScore = Integer.MIN_VALUE;
+        boolean captionViewIdFound;
+        boolean authorViewIdFound;
+        boolean musicNodeFound;
+        boolean commentSheetDetected;
+        boolean editableCommentField;
+
+        boolean isPlaybackPage() {
+            if (isReasonSheet() || isFeedbackMenu()
+                    || commentSheetDetected || editableCommentField) {
+                return false;
+            }
+            // desc 是视频详情页的专用文案节点；只在它可见时认定为播放页。
+            if (!captionViewIdFound) {
+                return false;
+            }
+            return !caption.isEmpty()
+                    || authorViewIdFound
+                    || musicNodeFound
+                    || mediaTypeIdFound();
+        }
+
+        private boolean mediaTypeIdFound() {
+            return "直播".equals(mediaType) || "图文".equals(mediaType) || "文章".equals(mediaType);
+        }
 
         boolean isFeedbackMenu() {
             int hits = 0;
@@ -1158,6 +1263,12 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
         }
 
         void finish(DisplayMetrics ignored) {
+            for (String label : labels) {
+                if (COMMENT_SHEET_LABELS.contains(normalize(label))) {
+                    commentSheetDetected = true;
+                    break;
+                }
+            }
             snapshot.author = author;
             snapshot.caption = caption;
             snapshot.music = music;

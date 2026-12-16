@@ -183,15 +183,22 @@ final class Diagnostics {
                 + "错误: " + prefs.getString(KEY_LAST_ERROR, "暂无");
     }
 
+    /** 卡片上常显的简要信息：是否正常 + 最近跳过条数。 */
+    static String readBriefSummary(Context context) {
+        boolean normal = serviceStatus(context) == SERVICE_LIVE;
+        int skipped = RulesStore.getHistory(context).size();
+        return (normal ? "正常" : "异常") + " · 最近跳过 " + skipped + " 条";
+    }
+
     static String readUserSummary(Context context) {
         SharedPreferences prefs = prefs(context);
         String error = prefs.getString(KEY_LAST_ERROR, "暂无");
-        String summary = "服务：" + prefs.getString(KEY_SERVICE_STATE, "未连接") + "\n"
-                + "辅助功能核对：" + serviceCheckLabel(context) + "\n"
+        String summary = "服务状态：" + prefs.getString(KEY_SERVICE_STATE, "未连接") + "\n"
+                + "辅助核对：" + serviceCheckLabel(context) + "\n"
                 + "最近检查：" + prefs.getString(KEY_LAST_SCAN, "暂无") + "\n"
                 + "最近动作：" + prefs.getString(KEY_LAST_ACTION, "暂无");
         if (error != null && !"暂无".equals(error) && !error.trim().isEmpty()) {
-            summary += "\n异常：" + error;
+            summary += "\n异常信息：" + error;
         }
         return summary;
     }

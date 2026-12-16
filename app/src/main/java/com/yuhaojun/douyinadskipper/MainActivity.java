@@ -15,8 +15,12 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.text.SpannableStringBuilder;
 import android.text.InputType;
 import android.text.TextUtils;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.LeadingMarginSpan;
+import android.text.style.StyleSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -68,6 +72,10 @@ public class MainActivity extends Activity {
     private TextView rulesSummaryView;
     private TextView statusView;
     private TextView diagnosticsView;
+    private TextView statusBriefView;
+    private View statusDetailsView;
+    private ChevronView statusArrowView;
+    private boolean statusExpanded = false;
     private Button clearHistoryButton;
     private Button accessibilityButton;
     private Button skipMethodButton;
@@ -255,7 +263,7 @@ public class MainActivity extends Activity {
         Button addRuleButton = UiKit.compactPrimaryButton(this, R.string.add_keyword);
         addRuleButton.setOnClickListener(view -> showRuleDialog(null));
         rulesHeader.addView(addRuleButton, wrapWrap());
-        content.addView(rulesHeader, sectionParams());
+        content.addView(rulesHeader, matchWrap());
 
         rulesSummaryView = UiKit.text(this, 12, UiKit.MUTED, false);
         LinearLayout.LayoutParams summaryParams = matchWrap();
@@ -265,15 +273,6 @@ public class MainActivity extends Activity {
         rulesContainer = new LinearLayout(this);
         rulesContainer.setOrientation(LinearLayout.VERTICAL);
         content.addView(rulesContainer, matchWrap());
-
-        content.addView(UiKit.sectionTitle(this, R.string.status_title), sectionParams());
-        diagnosticsView = UiKit.text(this, 12, Color.rgb(71, 85, 105), false);
-        diagnosticsView.setLineSpacing(0, 1.15f);
-        diagnosticsView.setPadding(dp(14), dp(12), dp(14), dp(12));
-        diagnosticsView.setBackground(UiKit.rounded(Color.rgb(249, 250, 251), dp(12)));
-        LinearLayout.LayoutParams diagnosticsParams = matchWrap();
-        diagnosticsParams.setMargins(0, dp(10), 0, 0);
-        content.addView(diagnosticsView, diagnosticsParams);
 
         LinearLayout footerActions = new LinearLayout(this);
         footerActions.setOrientation(LinearLayout.HORIZONTAL);
@@ -297,8 +296,59 @@ public class MainActivity extends Activity {
         return content;
     }
 
+    private LinearLayout createStatusSection() {
+        LinearLayout section = new LinearLayout(this);
+        section.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout textBlock = new LinearLayout(this);
+        textBlock.setOrientation(LinearLayout.VERTICAL);
+
+        TextView title = UiKit.text(this, 14, UiKit.TEXT, true);
+        title.setText(R.string.status_title);
+        textBlock.addView(title, matchWrap());
+
+        statusBriefView = UiKit.text(this, 12, UiKit.MUTED, false);
+        LinearLayout.LayoutParams briefParams = matchWrap();
+        briefParams.setMargins(0, dp(4), dp(12), 0);
+        textBlock.addView(statusBriefView, briefParams);
+        header.addView(textBlock, weightWrap(1));
+
+        statusArrowView = new ChevronView(this);
+        LinearLayout.LayoutParams arrowParams = wrapWrap();
+        arrowParams.width = dp(30);
+        arrowParams.height = dp(30);
+        header.addView(statusArrowView, arrowParams);
+        section.addView(header, matchWrap());
+
+        diagnosticsView = UiKit.text(this, 12, Color.rgb(71, 85, 105), false);
+        diagnosticsView.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
+        diagnosticsView.setLineSpacing(0, 1.15f);
+        diagnosticsView.setPadding(0, dp(2), 0, 0);
+        LinearLayout.LayoutParams diagnosticsParams = matchWrap();
+        diagnosticsParams.setMargins(0, dp(12), 0, 0);
+        section.addView(diagnosticsView, diagnosticsParams);
+        statusDetailsView = diagnosticsView;
+
+        header.setOnClickListener(view -> setStatusExpanded(!statusExpanded));
+        setStatusExpanded(statusExpanded);
+        return section;
+    }
+
+    private void setStatusExpanded(boolean expanded) {
+        statusExpanded = expanded;
+        statusDetailsView.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        statusArrowView.setExpanded(expanded);
+    }
+
     private LinearLayout createHeaderControls() {
         LinearLayout card = UiKit.card(this);
+
+        card.addView(createStatusSection(), matchWrap());
+        addHeaderDivider(card);
 
         LinearLayout accessibilityRow = new LinearLayout(this);
         accessibilityRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -453,7 +503,6 @@ public class MainActivity extends Activity {
         styleTab(rulesTabButton, tab == TAB_RULES);
         updateTabIndicator(animate && changed);
         renderAll();
-        scrollView.scrollTo(0, 0);
     }
 
     private void styleTab(Button button, boolean selected) {
@@ -516,7 +565,49 @@ public class MainActivity extends Activity {
                         : state == Diagnostics.SERVICE_STALE ? R.string.service_reopen
                         : R.string.enable_service_settings
         );
-        diagnosticsView.setText(Diagnostics.readUserSummary(this));
+        statusBriefView.setText(Diagnostics.readBriefSummary(this));
+        statusBriefView.setTextColor(live ? UiKit.GREEN : UiKit.MUTED);
+        diagnosticsView.setText(boldLabels(Diagnostics.readUserSummary(this)));
+    }
+
+    /** 把详情每行冒号前的 label 加粗，值换行后悬挂缩进对齐到 label 之后。 */
+    private SpannableStringBuilder boldLabels(String summary) {
+        SpannableStringBuilder builder = new SpannableStringBuilder(summary);
+        String[] lines = summary.split("\n", -1);
+        int charWidth = Math.round(diagnosticsView.getTextSize());
+        int start = 0;
+        for (String line : lines) {
+            int lineEnd = start + line.length();
+            int colon = line.indexOf("：");
+            if (colon < 0) {
+                colon = line.indexOf(":");
+            }
+            if (colon >= 0) {
+                int labelEnd = start + colon + 1;
+                builder.setSpan(
+                        new StyleSpan(Typeface.BOLD),
+                        start,
+                        labelEnd,
+                        SpannableStringBuilder.SPAN_EXCLUSIVE_EXCLUSIVE
+                );
+                builder.setSpan(
+                        new ForegroundColorSpan(UiKit.TEXT),
+                        start,
+                        labelEnd,
+                        SpannableStringBuilder.SPAN_EXCLUSIVE_EXCLUSIVE
+                );
+                // 首行不缩进，换行后缩进到值起始位置
+                int indent = (colon + 1) * charWidth;
+                builder.setSpan(
+                        new LeadingMarginSpan.Standard(0, indent),
+                        start,
+                        lineEnd,
+                        SpannableStringBuilder.SPAN_EXCLUSIVE_EXCLUSIVE
+                );
+            }
+            start += line.length() + 1;
+        }
+        return builder;
     }
 
     private void updateSkipMethodButton() {
@@ -536,22 +627,18 @@ public class MainActivity extends Activity {
                 SettingsStore.SKIP_METHOD_SWIPE_UP,
                 SettingsStore.SKIP_METHOD_NOT_INTERESTED
         };
-        CharSequence[] labels = {
+        String[] labels = {
                 getString(R.string.skip_method_swipe_up),
                 getString(R.string.skip_method_not_interested)
         };
         int checked = SettingsStore.SKIP_METHOD_NOT_INTERESTED.equals(
                 SettingsStore.getSkipMethod(this)
         ) ? 1 : 0;
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.skip_method_title)
-                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
+        UiKit.showChoiceDialog(this, "↕", R.string.skip_method_title, labels, checked,
+                which -> {
                     SettingsStore.setSkipMethod(this, values[which]);
                     updateSkipMethodButton();
-                    dialog.dismiss();
-                })
-                .setNegativeButton(android.R.string.cancel, null)
-                .show();
+                });
     }
 
     private void updateAutoSkipSwitchLabel(boolean enabled) {
@@ -613,7 +700,7 @@ public class MainActivity extends Activity {
     private List<RulesStore.KeywordRule> getKeywordRules() {
         ArrayList<RulesStore.KeywordRule> rules = new ArrayList<>();
         for (RulesStore.KeywordRule rule : RulesStore.getRules(this)) {
-            if (!RulesStore.SOURCE_CONTENT_TYPE.equals(rule.source)) {
+            if (!RulesStore.hasSource(rule.source, RulesStore.SOURCE_CONTENT_TYPE)) {
                 rules.add(rule);
             }
         }
@@ -702,7 +789,7 @@ public class MainActivity extends Activity {
     private List<RulesStore.KeywordRule> getCustomContentTypes() {
         ArrayList<RulesStore.KeywordRule> customTypes = new ArrayList<>();
         for (RulesStore.KeywordRule rule : RulesStore.getRules(this)) {
-            if (!RulesStore.SOURCE_CONTENT_TYPE.equals(rule.source)
+            if (!RulesStore.hasSource(rule.source, RulesStore.SOURCE_CONTENT_TYPE)
                     || isPresetContentType(rule.keyword)) {
                 continue;
             }
@@ -721,7 +808,7 @@ public class MainActivity extends Activity {
     private boolean isContentTypeEnabled(String type) {
         String expected = normalizeRuleText(type);
         for (RulesStore.KeywordRule rule : RulesStore.getRules(this)) {
-            if (RulesStore.SOURCE_CONTENT_TYPE.equals(rule.source)
+            if (RulesStore.hasSource(rule.source, RulesStore.SOURCE_CONTENT_TYPE)
                     && normalizeRuleText(rule.keyword).equals(expected)) {
                 return rule.enabled;
             }
@@ -732,7 +819,7 @@ public class MainActivity extends Activity {
     private void setContentTypeEnabled(String type, boolean enabled) {
         String expected = normalizeRuleText(type);
         for (RulesStore.KeywordRule rule : RulesStore.getRules(this)) {
-            if (RulesStore.SOURCE_CONTENT_TYPE.equals(rule.source)
+            if (RulesStore.hasSource(rule.source, RulesStore.SOURCE_CONTENT_TYPE)
                     && normalizeRuleText(rule.keyword).equals(expected)) {
                 RulesStore.setRuleEnabled(this, rule.id, enabled);
                 return;
@@ -743,56 +830,33 @@ public class MainActivity extends Activity {
                     this,
                     type,
                     getString(R.string.content_type_manual_reason),
-                    RulesStore.SOURCE_CONTENT_TYPE
+                    RulesStore.SOURCE_CONTENT_TYPE,
+                    RulesStore.MATCH_EXACT
             );
         }
     }
 
     private void showContentTypeDialog() {
-        EditText input = new EditText(this);
-        input.setHint(R.string.content_type_hint);
-        input.setSingleLine(true);
-
-        LinearLayout content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(20), dp(8), dp(20), 0);
-        content.addView(input, matchWrap());
-
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle(R.string.content_type_title)
-                .setView(content)
-                .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(android.R.string.ok, null)
-                .create();
-        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-                .setOnClickListener(view -> {
-                    String type = input.getText().toString().trim();
-                    if (type.isEmpty()) {
-                        input.setError(getString(R.string.keyword_required));
-                        return;
-                    }
+        UiKit.showInputDialog(this, "+", R.string.content_type_title,
+                R.string.content_type_hint, android.R.string.ok, type -> {
                     RulesStore.addOrUpdateRule(
                             this,
                             type,
                             getString(R.string.content_type_manual_reason),
-                            RulesStore.SOURCE_CONTENT_TYPE
+                            RulesStore.SOURCE_CONTENT_TYPE,
+                            RulesStore.MATCH_EXACT
                     );
-                    dialog.dismiss();
                     renderRules();
-                }));
-        dialog.show();
+                });
     }
 
     private void confirmDeleteContentType(RulesStore.KeywordRule rule) {
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.remove_content_type)
-                .setMessage(getString(R.string.remove_content_type_message, rule.keyword))
-                .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(R.string.delete, (dialog, which) -> {
+        UiKit.showConfirmDialog(this, "!", R.string.remove_content_type,
+                getString(R.string.remove_content_type_message, rule.keyword),
+                R.string.delete, true, () -> {
                     RulesStore.deleteRule(this, rule.id);
                     renderRules();
-                })
-                .show();
+                });
     }
 
     private LinearLayout createRuleView(RulesStore.KeywordRule rule) {
@@ -805,7 +869,7 @@ public class MainActivity extends Activity {
         TextView detailView = UiKit.text(this, 12, UiKit.MUTED, false);
         detailView.setText(getString(
                 R.string.rule_detail,
-                sourceLabel(rule.source),
+                sourceLabel(rule.source) + " · " + modeLabel(rule.matchMode),
                 buildReasonText(rule.reason)
         ));
         LinearLayout.LayoutParams detailParams = matchWrap();
@@ -843,77 +907,16 @@ public class MainActivity extends Activity {
     }
 
     private void showRuleDialog(RulesStore.KeywordRule existing) {
-        boolean editing = existing != null;
-        LinearLayout content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(20), dp(8), dp(20), 0);
-
-        EditText keywordInput = new EditText(this);
-        keywordInput.setHint(R.string.keyword_hint);
-        keywordInput.setSingleLine(false);
-        if (editing) {
-            keywordInput.setText(existing.keyword);
-            keywordInput.setSelection(keywordInput.length());
-        }
-        content.addView(keywordInput, matchWrap());
-
-        EditText reasonInput = new EditText(this);
-        reasonInput.setHint(R.string.reason_hint);
-        reasonInput.setSingleLine(false);
-        reasonInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        if (editing) {
-            reasonInput.setText(existing.reason);
-        }
-        LinearLayout.LayoutParams reasonParams = matchWrap();
-        reasonParams.setMargins(0, dp(12), 0, 0);
-        content.addView(reasonInput, reasonParams);
-
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle(editing ? R.string.edit_keyword : R.string.add_keyword)
-                .setView(content)
-                .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(android.R.string.ok, null)
-                .create();
-        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-                .setOnClickListener(view -> {
-                    String keyword = keywordInput.getText().toString().trim();
-                    String reason = reasonInput.getText().toString().trim();
-                    if (keyword.isEmpty()) {
-                        keywordInput.setError(getString(R.string.keyword_required));
-                        return;
-                    }
-                    if (reason.isEmpty()) {
-                        reason = getString(R.string.manual_add_reason);
-                    }
-                    if (editing) {
-                        RulesStore.updateRule(this, existing.id, keyword, reason, existing.enabled);
-                    } else {
-                        RulesStore.addOrUpdateRule(
-                                this,
-                                keyword,
-                                reason,
-                                RulesStore.SOURCE_TEXT
-                        );
-                    }
-                    dialog.dismiss();
-                    renderRules();
-                }));
-        dialog.show();
-        dialog.getWindow().setSoftInputMode(
-                android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-        );
+        UiKit.showKeywordDialog(this, existing, this::renderRules);
     }
 
     private void confirmDeleteRule(RulesStore.KeywordRule rule) {
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.delete_keyword)
-                .setMessage(getString(R.string.delete_keyword_message, rule.keyword))
-                .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(R.string.delete, (dialog, which) -> {
+        UiKit.showConfirmDialog(this, "!", R.string.delete_keyword,
+                getString(R.string.delete_keyword_message, rule.keyword),
+                R.string.delete, true, () -> {
                     RulesStore.deleteRule(this, rule.id);
                     renderRules();
-                })
-                .show();
+                });
     }
 
     private LinearLayout createEmptyState() {
@@ -980,15 +983,12 @@ public class MainActivity extends Activity {
         if (RulesStore.getHistory(this).isEmpty()) {
             return;
         }
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.clear_history)
-                .setMessage(R.string.clear_history_message)
-                .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(R.string.clear, (dialog, which) -> {
+        UiKit.showConfirmDialog(this, "!", R.string.clear_history,
+                getString(R.string.clear_history_message),
+                R.string.clear, true, () -> {
                     RulesStore.clearHistory(this);
                     renderHistory();
-                })
-                .show();
+                });
     }
 
     private void openAccessibilityServiceSettings() {
@@ -1011,22 +1011,41 @@ public class MainActivity extends Activity {
     }
 
     private String sourceLabel(String source) {
-        if (RulesStore.SOURCE_AUTHOR.equals(source)) {
-            return getString(R.string.source_author);
+        StringBuilder label = new StringBuilder();
+        if (RulesStore.hasSource(source, RulesStore.SOURCE_AUTHOR)) {
+            label.append(getString(R.string.scope_author));
         }
-        if (RulesStore.SOURCE_MUSIC.equals(source)) {
-            return getString(R.string.source_music);
+        if (RulesStore.hasSource(source, RulesStore.SOURCE_TEXT)) {
+            if (label.length() > 0) {
+                label.append("、");
+            }
+            label.append(getString(R.string.scope_content));
         }
-        if (RulesStore.SOURCE_CONTENT_TYPE.equals(source)) {
-            return getString(R.string.source_content_type);
+        if (RulesStore.hasSource(source, RulesStore.SOURCE_MUSIC)) {
+            if (label.length() > 0) {
+                label.append("、");
+            }
+            label.append(getString(R.string.scope_music));
         }
-        return getString(R.string.source_text);
+        if (RulesStore.hasSource(source, RulesStore.SOURCE_CONTENT_TYPE)) {
+            if (label.length() > 0) {
+                label.append("、");
+            }
+            label.append(getString(R.string.scope_content_type));
+        }
+        return label.length() == 0 ? getString(R.string.scope_content) : label.toString();
     }
 
     private String normalizeRuleText(String value) {
         return value == null
                 ? ""
                 : value.replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
+    }
+
+    private String modeLabel(String matchMode) {
+        return RulesStore.MATCH_EXACT.equals(matchMode)
+                ? getString(R.string.mode_exact)
+                : getString(R.string.mode_contains);
     }
 
     private String buildReasonText(String reason) {
