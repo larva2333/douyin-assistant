@@ -2,6 +2,7 @@ package com.yuhaojun.douyinadskipper;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
+import android.annotation.SuppressLint;
 import android.app.NotificationManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -248,6 +249,7 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
     /**
      * 调试包专用：用 adb 发广播就能预览横幅样式，正式包不注册。
      */
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
     private void registerTestBannerReceiver() {
         if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0) {
             return;

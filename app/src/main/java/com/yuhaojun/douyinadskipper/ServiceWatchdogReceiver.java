@@ -15,17 +15,21 @@ public final class ServiceWatchdogReceiver extends BroadcastReceiver {
             return;
         }
         String action = intent.getAction();
+        PendingResult pendingResult = goAsync();
         try {
             if (ServiceWatchdog.ACTION_CHECK.equals(action)) {
-                ServiceWatchdog.check(context);
                 ServiceWatchdog.schedule(context);
+                ServiceWatchdog.check(context, pendingResult::finish);
             } else if (Intent.ACTION_BOOT_COMPLETED.equals(action)
                     || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
                 ServiceWatchdog.schedule(context);
-                ServiceWatchdog.check(context);
+                ServiceWatchdog.check(context, pendingResult::finish);
+            } else {
+                pendingResult.finish();
             }
         } catch (Throwable throwable) {
             Diagnostics.error(context, throwable);
+            pendingResult.finish();
         }
     }
 }

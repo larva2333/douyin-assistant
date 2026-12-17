@@ -195,6 +195,8 @@ final class Diagnostics {
         String error = prefs.getString(KEY_LAST_ERROR, "暂无");
         String summary = "服务状态：" + prefs.getString(KEY_SERVICE_STATE, "未连接") + "\n"
                 + "辅助核对：" + serviceCheckLabel(context) + "\n"
+                + "自动恢复：" + (AccessibilityRestorer.hasPermission(context)
+                        ? "已授权（可免确认自启）" : "未授权") + "\n"
                 + "最近检查：" + prefs.getString(KEY_LAST_SCAN, "暂无") + "\n"
                 + "最近动作：" + prefs.getString(KEY_LAST_ACTION, "暂无");
         if (error != null && !"暂无".equals(error) && !error.trim().isEmpty()) {

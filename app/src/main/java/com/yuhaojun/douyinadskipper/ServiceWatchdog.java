@@ -4,6 +4,8 @@ import android.app.AlarmManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
 /**
@@ -19,7 +21,6 @@ final class ServiceWatchdog {
     static final String ACTION_CHECK = "com.yuhaojun.douyinadskipper.action.CHECK_SERVICE";
 
     private static final int REQUEST_CODE = 4001;
-    private static final long CHECK_INTERVAL_MS = 15 * 60_000L;
 
     private ServiceWatchdog() {
     }
@@ -30,7 +31,8 @@ final class ServiceWatchdog {
         if (alarmManager == null) {
             return;
         }
-        long triggerAt = System.currentTimeMillis() + CHECK_INTERVAL_MS;
+        long intervalMs = SettingsStore.getWatchdogIntervalMs(context);
+        long triggerAt = System.currentTimeMillis() + intervalMs;
         try {
             alarmManager.setAndAllowWhileIdle(
                     AlarmManager.RTC_WAKEUP,
@@ -58,27 +60,65 @@ final class ServiceWatchdog {
         }
     }
 
-    /** 跑一次检查：活着就撤提醒，不活着就挂常驻通知。 */
+    /** 跑一次检查：活着就撤提醒；挂了先尝试自恢复，实在起不来再挂常驻通知。 */
     static void check(Context context) {
+        check(context, null);
+    }
+
+    static void check(Context context, Runnable onDone) {
         Context appContext = context.getApplicationContext();
         if (!Diagnostics.hasEverEnabled(appContext)) {
             Log.i(LOG_TAG, "service has never been enabled, skip");
+            runCallback(onDone);
             return;
         }
 
         int state = Diagnostics.serviceStatus(appContext, Diagnostics.WATCHDOG_ALIVE_TIMEOUT_MS);
         if (state == Diagnostics.SERVICE_LIVE) {
             ServiceGuardNotifier.clear(appContext);
+            runCallback(onDone);
+            return;
+        }
+
+        if (RulesStore.isAutoSkipEnabled(appContext)
+                && AccessibilityRestorer.tryRestore(appContext, state == Diagnostics.SERVICE_STALE)) {
+            Diagnostics.action(appContext, "检测到服务异常，已自动重新开启辅助功能");
+            new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                try {
+                    int recheck = Diagnostics.serviceStatus(
+                            appContext,
+                            Diagnostics.WATCHDOG_ALIVE_TIMEOUT_MS
+                    );
+                    if (recheck == Diagnostics.SERVICE_LIVE) {
+                        ServiceGuardNotifier.clear(appContext);
+                    } else {
+                        notifyDownByState(appContext, recheck);
+                    }
+                } finally {
+                    runCallback(onDone);
+                }
+            }, 2_500L);
             return;
         }
 
         Log.i(LOG_TAG, "service down, state=" + state);
+        notifyDownByState(appContext, state);
+        runCallback(onDone);
+    }
+
+    private static void notifyDownByState(Context appContext, int state) {
         ServiceGuardNotifier.notifyDown(
                 appContext,
                 state == Diagnostics.SERVICE_OFF
                         ? ServiceGuardNotifier.REASON_DISABLED
                         : ServiceGuardNotifier.REASON_STOPPED
         );
+    }
+
+    private static void runCallback(Runnable onDone) {
+        if (onDone != null) {
+            onDone.run();
+        }
     }
 
     private static PendingIntent pendingIntent(Context context, int extraFlags) {

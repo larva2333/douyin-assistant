@@ -33,6 +33,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -79,6 +80,7 @@ public class MainActivity extends Activity {
     private Button clearHistoryButton;
     private Button accessibilityButton;
     private Button skipMethodButton;
+    private Button watchdogIntervalButton;
     private Switch autoSkipSwitch;
     private int selectedTab = TAB_HISTORY;
 
@@ -213,8 +215,13 @@ public class MainActivity extends Activity {
         renderAll();
         // 打开应用时确认巡检还挂着；服务已经活着就把失效提醒撤掉
         ServiceWatchdog.schedule(this);
-        if (Diagnostics.serviceStatus(this) == Diagnostics.SERVICE_LIVE) {
+        int state = Diagnostics.serviceStatus(this);
+        if (state == Diagnostics.SERVICE_LIVE) {
             ServiceGuardNotifier.clear(this);
+        } else if (RulesStore.isAutoSkipEnabled(this)
+                && Diagnostics.hasEverEnabled(this)
+                && AccessibilityRestorer.tryRestore(this, state == Diagnostics.SERVICE_STALE)) {
+            statusHandler.postDelayed(this::updateStatus, 450L);
         }
         statusHandler.removeCallbacks(statusCheckRunnable);
         statusHandler.postDelayed(statusCheckRunnable, STATUS_CHECK_INTERVAL_MS);
@@ -368,7 +375,7 @@ public class MainActivity extends Activity {
         accessibilityRow.addView(accessibilityText, weightWrap(1));
 
         accessibilityButton = UiKit.compactSecondaryButton(this, R.string.view_service_settings);
-        accessibilityButton.setOnClickListener(view -> openAccessibilityServiceSettings());
+        accessibilityButton.setOnClickListener(view -> handleAccessibilityButtonClick());
         LinearLayout.LayoutParams accessibilityButtonParams = wrapWrap();
         accessibilityButtonParams.setMargins(dp(12), 0, 0, 0);
         accessibilityRow.addView(accessibilityButton, accessibilityButtonParams);
@@ -416,28 +423,28 @@ public class MainActivity extends Activity {
         card.addView(automationRow, matchWrap());
         addHeaderDivider(card);
 
-        LinearLayout skipMethodRow = new LinearLayout(this);
-        skipMethodRow.setOrientation(LinearLayout.HORIZONTAL);
-        skipMethodRow.setGravity(Gravity.CENTER_VERTICAL);
-
-        LinearLayout skipMethodText = new LinearLayout(this);
-        skipMethodText.setOrientation(LinearLayout.VERTICAL);
-
-        TextView skipMethodTitle = UiKit.text(this, 14, UiKit.TEXT, true);
-        skipMethodTitle.setText(R.string.skip_method_title);
-        skipMethodText.addView(skipMethodTitle, matchWrap());
-
-        TextView skipMethodDescription = UiKit.text(this, 12, UiKit.MUTED, false);
-        skipMethodDescription.setText(R.string.skip_method_description);
-        LinearLayout.LayoutParams skipDescriptionParams = matchWrap();
-        skipDescriptionParams.setMargins(0, dp(4), dp(12), 0);
-        skipMethodText.addView(skipMethodDescription, skipDescriptionParams);
-        skipMethodRow.addView(skipMethodText, weightWrap(1));
-
         skipMethodButton = UiKit.compactSecondaryButton(this, R.string.skip_method_swipe_up);
         skipMethodButton.setOnClickListener(view -> showSkipMethodDialog());
-        skipMethodRow.addView(skipMethodButton, wrapWrap());
-        card.addView(skipMethodRow, matchWrap());
+        card.addView(
+                createActionSettingRow(
+                        R.string.skip_method_title,
+                        R.string.skip_method_description,
+                        skipMethodButton
+                ),
+                matchWrap()
+        );
+        addHeaderDivider(card);
+
+        watchdogIntervalButton = UiKit.compactSecondaryButton(this, R.string.watchdog_interval_title);
+        watchdogIntervalButton.setOnClickListener(view -> showWatchdogIntervalDialog());
+        card.addView(
+                createActionSettingRow(
+                        R.string.watchdog_interval_title,
+                        R.string.watchdog_interval_description,
+                        watchdogIntervalButton
+                ),
+                matchWrap()
+        );
         addHeaderDivider(card);
 
         LinearLayout header = new LinearLayout(this);
@@ -464,6 +471,28 @@ public class MainActivity extends Activity {
         contentTypeContainer.setGravity(Gravity.CENTER_VERTICAL);
         card.addView(contentTypeContainer, matchWrap());
         return card;
+    }
+
+    private LinearLayout createActionSettingRow(int titleRes, int descriptionRes, Button button) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout textBlock = new LinearLayout(this);
+        textBlock.setOrientation(LinearLayout.VERTICAL);
+
+        TextView title = UiKit.text(this, 14, UiKit.TEXT, true);
+        title.setText(titleRes);
+        textBlock.addView(title, matchWrap());
+
+        TextView description = UiKit.text(this, 12, UiKit.MUTED, false);
+        description.setText(descriptionRes);
+        LinearLayout.LayoutParams descriptionParams = matchWrap();
+        descriptionParams.setMargins(0, dp(4), dp(12), 0);
+        textBlock.addView(description, descriptionParams);
+        row.addView(textBlock, weightWrap(1));
+        row.addView(button, wrapWrap());
+        return row;
     }
 
     private void addHeaderDivider(LinearLayout card) {
@@ -552,6 +581,7 @@ public class MainActivity extends Activity {
 
     private void updateStatus() {
         updateSkipMethodButton();
+        updateWatchdogIntervalButton();
         int state = Diagnostics.serviceStatus(this);
         boolean live = state == Diagnostics.SERVICE_LIVE;
         statusView.setText(
@@ -638,6 +668,35 @@ public class MainActivity extends Activity {
                 which -> {
                     SettingsStore.setSkipMethod(this, values[which]);
                     updateSkipMethodButton();
+                });
+    }
+
+    private void updateWatchdogIntervalButton() {
+        if (watchdogIntervalButton == null) {
+            return;
+        }
+        watchdogIntervalButton.setText(getString(
+                R.string.watchdog_interval_minutes,
+                SettingsStore.getWatchdogIntervalMinutes(this)
+        ));
+    }
+
+    private void showWatchdogIntervalDialog() {
+        final int[] options = SettingsStore.WATCHDOG_INTERVAL_OPTIONS_MINUTES;
+        int current = SettingsStore.getWatchdogIntervalMinutes(this);
+        String[] labels = new String[options.length];
+        int checked = 0;
+        for (int i = 0; i < options.length; i++) {
+            labels[i] = getString(R.string.watchdog_interval_minutes, options[i]);
+            if (options[i] == current) {
+                checked = i;
+            }
+        }
+        UiKit.showChoiceDialog(this, "⏱", R.string.watchdog_interval_title, labels, checked,
+                which -> {
+                    SettingsStore.setWatchdogIntervalMinutes(this, options[which]);
+                    ServiceWatchdog.schedule(this);
+                    updateWatchdogIntervalButton();
                 });
     }
 
@@ -989,6 +1048,18 @@ public class MainActivity extends Activity {
                     RulesStore.clearHistory(this);
                     renderHistory();
                 });
+    }
+
+    private void handleAccessibilityButtonClick() {
+        int state = Diagnostics.serviceStatus(this);
+        if (state != Diagnostics.SERVICE_LIVE
+                && AccessibilityRestorer.hasPermission(this)
+                && AccessibilityRestorer.tryRestore(this, state == Diagnostics.SERVICE_STALE)) {
+            Toast.makeText(this, "已自动开启辅助功能", Toast.LENGTH_SHORT).show();
+            statusHandler.postDelayed(this::updateStatus, 450L);
+            return;
+        }
+        openAccessibilityServiceSettings();
     }
 
     private void openAccessibilityServiceSettings() {

@@ -18,6 +18,9 @@
     <string name="skip_method_description">上滑直接切下一条，或点“不感兴趣”反馈给抖音</string>
     <string name="skip_method_swipe_up">上滑</string>
     <string name="skip_method_not_interested">点击“不感兴趣”</string>
+    <string name="watchdog_interval_title">后台巡检间隔</string>
+    <string name="watchdog_interval_description">定期检查辅助功能是否存活，失效时自动恢复</string>
+    <string name="watchdog_interval_minutes">%1$d 分钟</string>
     <string name="content_type_title">不想看的题材</string>
     <string name="content_type_description">选择后自动跳过对应形式的内容</string>
     <string name="add_content_type">自定义</string>
