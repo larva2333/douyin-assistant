@@ -48,7 +48,7 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
     private static final long HEARTBEAT_INTERVAL_MS = 3_000L;
     private static final long AUTO_ACTION_COOLDOWN_MS = 450L;
     private static final long AUTO_ACTION_SETTLE_MS = 300L;
-    private static final long LONG_PRESS_DURATION_MS = 500L;
+    private static final long LONG_PRESS_DURATION_MS = 800L;
     private static final long MENU_SETTLE_MS = 240L;
     private static final int NOT_INTERESTED_RETRY_LIMIT = 2;
     private static final long NOT_INTERESTED_RETRY_DELAY_MS = 130L;
@@ -69,7 +69,10 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
             "不感兴趣",
             "举报",
             "清屏播放",
-            "添加至稍后再看"
+            "添加至稍后再看",
+            "看播助手",
+            "弹幕设置",
+            "推荐直播"
     };
 
     private static final Set<String> DOUYIN_PACKAGES = new HashSet<>(Arrays.asList(
@@ -80,7 +83,9 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
     private static final Set<String> UI_LABELS = new HashSet<>(Arrays.asList(
             "直播", "精选", "团购", "商城", "关注", "推荐", "搜索",
             "首页", "朋友", "消息", "我", "全屏观看", "拍同款",
+            "点击进入直播间", "点击进入直播间按钮", "进入直播间",
             "添加至稍后再看", "清屏播放", "电脑/Pad打开", "倍速",
+            "看播助手", "投屏", "弹幕设置", "转发到日常", "推荐直播",
             "为什么不喜欢该内容？", "我不想看", "反馈内容问题",
             "作者", "音乐", "题材", "内容类型", "举报", "不感兴趣", "取消", "关闭"
     ));
@@ -93,7 +98,8 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
     ));
 
     private static final Set<String> FEEDBACK_MENU_LABELS = new HashSet<>(Arrays.asList(
-            "不感兴趣", "举报", "清屏播放", "添加至稍后再看"
+            "不感兴趣", "举报", "清屏播放", "添加至稍后再看",
+            "看播助手", "投屏", "弹幕设置", "推荐直播"
     ));
     // 评论面板会盖在视频之上，此时 desc/title 等播放页节点仍在树里，
     // 必须靠这些锚点把“正在看评论”排除掉，否则会在评论页误触发上滑。
@@ -926,7 +932,7 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
         float y = metrics.heightPixels * 0.5f;
         Path path = new Path();
         path.moveTo(x, y);
-        path.lineTo(x + 1, y + 1);
+        path.lineTo(x, y);
         GestureDescription gesture = new GestureDescription.Builder()
                 .addStroke(new GestureDescription.StrokeDescription(
                         path, 0L, LONG_PRESS_DURATION_MS
@@ -1021,11 +1027,14 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
     }
 
     private final class NodeCollector {
+        private static final String LIVE_ENTRY_TEXT = "点击进入直播间";
+        private static final String LIVE_ENTRY_DESC = "点击进入直播间按钮";
         private final ScanResult result;
         private final DisplayMetrics metrics;
         private final int maxNodes;
         private int visited;
         private String caption;
+        private String fallbackLiveAuthor = "";
         private int captionScore = Integer.MIN_VALUE;
 
         NodeCollector(ScanResult result, DisplayMetrics metrics, int maxNodes) {
@@ -1095,11 +1104,20 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
                 result.editableCommentField = true;
             }
 
+            if (visibleOnScreen && (isLiveEntryLabel(text) || isLiveEntryLabel(description))) {
+                result.liveStreamFeedFound = true;
+            }
             if (visibleOnScreen
                     && result.author.isEmpty()
                     && text.startsWith("@")
                     && text.length() <= 80) {
                 result.author = text;
+            }
+            if (visibleOnScreen && fallbackLiveAuthor.isEmpty()) {
+                String liveAuthor = extractLiveAuthor(description);
+                if (!liveAuthor.isEmpty()) {
+                    fallbackLiveAuthor = liveAuthor;
+                }
             }
             if (visibleOnScreen && description.startsWith("音乐，")) {
                 result.musicNodeFound = true;
@@ -1131,6 +1149,36 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
             for (int i = 0; i < childCount && visited < maxNodes; i++) {
                 visit(node.getChild(i), depth + 1);
             }
+        }
+
+        private boolean isLiveEntryLabel(String value) {
+            if (value == null || value.isEmpty()) {
+                return false;
+            }
+            String compact = normalize(value);
+            return compact.equals(LIVE_ENTRY_TEXT) || compact.equals(LIVE_ENTRY_DESC);
+        }
+
+        /**
+         * 直播卡片的节点描述常形如“@主播名直播中，按钮”或“主播名直播中”；
+         * 当页面上没有以 @ 开头的独立作者文本节点时，兜底从中剥离主播名。
+         */
+        private String extractLiveAuthor(String value) {
+            if (value == null || value.isEmpty()) {
+                return "";
+            }
+            String candidate = value.trim()
+                    .replaceFirst("^(正在直播)[·\\s]*", "")
+                    .replaceFirst("(?:[·\\s]*正在直播|[·\\s]*直播中)(?:[，,]?按钮)?$", "")
+                    .trim();
+            if (candidate.isEmpty() || candidate.length() > 80 || candidate.equals(value.trim())) {
+                return "";
+            }
+            String compact = normalize(candidate);
+            if (UI_LABELS.contains(compact) || compact.matches("[0-9.,万wW+]+")) {
+                return "";
+            }
+            return candidate;
         }
 
         private boolean isCaptionCandidate(String text) {
@@ -1166,8 +1214,14 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
 
         void finish(DisplayMetrics metrics) {
             result.caption = caption == null ? "" : caption;
+            if (result.author.isEmpty() && !fallbackLiveAuthor.isEmpty()) {
+                result.author = fallbackLiveAuthor;
+            }
             if (result.mediaType.isEmpty()) {
                 result.mediaType = detectMediaType(result.labels);
+            }
+            if (result.mediaType.isEmpty() && result.liveStreamFeedFound) {
+                result.mediaType = "直播";
             }
             Matcher matcher = HASHTAG_PATTERN.matcher(result.caption);
             LinkedHashSet<String> tags = new LinkedHashSet<>();
@@ -1196,7 +1250,10 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
         String compact = normalize(value);
         if (compact.equals("正在直播")
                 || compact.contains("·直播中")
-                || compact.endsWith("直播中")) {
+                || compact.endsWith("直播中")
+                || compact.endsWith("直播中，按钮")
+                || compact.endsWith("直播中,按钮")
+                || compact.endsWith("直播中按钮")) {
             return "直播";
         }
         if (compact.equals("图文") || compact.contains("图文作品")) {
@@ -1221,6 +1278,7 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
         boolean captionViewIdFound;
         boolean authorViewIdFound;
         boolean musicNodeFound;
+        boolean liveStreamFeedFound;
         boolean commentSheetDetected;
         boolean editableCommentField;
 
@@ -1229,13 +1287,14 @@ public class DouyinAdSkipAccessibilityService extends AccessibilityService {
                     || commentSheetDetected || editableCommentField) {
                 return false;
             }
-            // desc 是视频详情页的专用文案节点；只在它可见时认定为播放页。
-            if (!captionViewIdFound) {
+            // desc 是视频详情页的专用文案节点；推荐流直播卡片没有 desc，改由直播入口节点兜底。
+            if (!captionViewIdFound && !liveStreamFeedFound) {
                 return false;
             }
             return !caption.isEmpty()
                     || authorViewIdFound
                     || musicNodeFound
+                    || liveStreamFeedFound
                     || mediaTypeIdFound();
         }
 
