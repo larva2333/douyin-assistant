@@ -2,8 +2,8 @@ plugins {
     id 'com.android.application'
 }
 
-def appVersionCode = (findProperty('appVersionCode') ?: '36').toString().toInteger()
-def appVersionName = (findProperty('appVersionName') ?: '0.14.2')
+def appVersionCode = (findProperty('appVersionCode') ?: '37').toString().toInteger()
+def appVersionName = (findProperty('appVersionName') ?: '0.14.3')
         .toString()
         .replaceFirst(/^v/, '')
 
